@@ -1,0 +1,55 @@
+{
+  "name": "cs-ai-systems",
+  "display_name": "Computer Science, AI & Systems Engineering",
+  "evidence_paradigm": {
+    "primary_visuals": [
+      "System architecture and dataflow diagrams with explicit trust/execution boundaries",
+      "Clean booktabs ablation and baseline comparison tables with matched resource budgets",
+      "Latency/throughput distributions (P50 / P95 / P99) and Pareto trade-off curves across load levels"
+    ],
+    "discouraged_visuals": [
+      "3D bar charts, truncated non-zero throughput axes without explicit break marks, or cherry-picked single-run metrics without seed/run variance"
+    ],
+    "statistical_reporting": "Specify hardware, concurrency, batch/cache budget, and evaluation protocol once in Experimental Setup; clearly separate frozen benchmark results from diagnostic ablations."
+  },
+  "sentence_rhythm_zh": {
+    "target_mean_hanzi": [35, 78],
+    "max_sentence_hanzi": 120,
+    "max_visible_chars": 180,
+    "max_parenthetical_chars": 26
+  },
+  "protected_terms": [
+    "通道注意力",
+    "多通道",
+    "侧信道",
+    "锁相环",
+    "端到端",
+    "吞吐量",
+    "尾延迟",
+    "消融实验",
+    "锚定",
+    "鲁棒性",
+    "幂等性",
+    "可观测性",
+    "Bootstrap",
+    "Monte Carlo",
+    "McNemar",
+    "Wilcoxon"
+  ],
+  "banned_calques_zh": {
+    "赋能": "支持 / 提升",
+    "抓手": "机制 / 切入点",
+    "闭环赋能": "端到端验证",
+    "生态位": "适用场景",
+    "心智负担": "维护成本 / 复杂度",
+    "降维打击": "显著优于基线",
+    "颠覆性": "显著",
+    "无懈可击": "稳健",
+    "完美解决": "有效缓解 / 消除"
+  },
+  "banned_plot_labels_en": [
+    "Dummy-baseline",
+    "TODO",
+    "magic-threshold"
+  ]
+}

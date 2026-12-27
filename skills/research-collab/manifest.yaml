@@ -1,0 +1,54 @@
+{
+  "skill": "research-collab",
+  "version": "0.1.0-alpha",
+  "routing_axes": {
+    "domain": [
+      "earth-physical-fields",
+      "cs-ai-systems",
+      "general-stem"
+    ],
+    "deliverable": [
+      "manuscript_zh",
+      "si_zh",
+      "manuscript_en_tex",
+      "plot_py"
+    ],
+    "stage": [
+      "onboarding",
+      "explore",
+      "verify_handover",
+      "prototype",
+      "draft_rebuttal"
+    ]
+  },
+  "stage_policies": {
+    "onboarding": {
+      "load_references": ["references/onboarding-and-tasting.md"],
+      "enforce_prose_audit": false
+    },
+    "explore": {
+      "load_references": [],
+      "enforce_prose_audit": false
+    },
+    "verify_handover": {
+      "load_references": ["references/handover-and-redteam.md"],
+      "enforce_prose_audit": false
+    },
+    "prototype": {
+      "load_references": ["references/onboarding-and-tasting.md"],
+      "enforce_prose_audit": true
+    },
+    "draft_rebuttal": {
+      "load_references": [
+        "references/handover-and-redteam.md",
+        "references/anti-ossification-memory.md"
+      ],
+      "enforce_prose_audit": true
+    }
+  },
+  "presets": {
+    "earth-physical-fields": "presets/earth-physical-fields.yaml",
+    "cs-ai-systems": "presets/cs-ai-systems.yaml",
+    "general-stem": "presets/general-stem.yaml"
+  }
+}

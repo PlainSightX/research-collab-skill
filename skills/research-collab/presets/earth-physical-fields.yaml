@@ -1,0 +1,69 @@
+{
+  "name": "earth-physical-fields",
+  "display_name": "Earth, Atmospheric & Physical Continuous Fields",
+  "evidence_paradigm": {
+    "primary_visuals": [
+      "Physical spatial maps (lon-lat / domain coordinates) with explicit boundary and terrain masks",
+      "Vertical or cross-sectional profiles showing conservation and balance directly",
+      "Classical power-period spectra against parametric null-model envelopes (e.g. AR(1) / IAAFT)",
+      "High-contrast vector 3D dynamical schematics without bottom text-wall summaries"
+    ],
+    "discouraged_visuals": [
+      "Abstract forest plots or isolated point-estimate error-bar tables as main figures without accompanying spatial fields",
+      "Hatched bar charts or dual-meaning colormaps across adjacent panels"
+    ],
+    "statistical_reporting": "State mask, complete-sample criteria, filter window, and multiple-testing control once in Data & Methods; report primary dataset single values in Results prose."
+  },
+  "sentence_rhythm_zh": {
+    "target_mean_hanzi": [38, 82],
+    "max_sentence_hanzi": 125,
+    "max_visible_chars": 180,
+    "max_parenthetical_chars": 24
+  },
+  "protected_terms": [
+    "迭代幅值调整傅里叶变换",
+    "准双周振荡",
+    "高空环流持续性",
+    "持续性极端热浪",
+    "水汽通道",
+    "卫星通道",
+    "波导通道",
+    "客观分析",
+    "相当位温",
+    "动能谱红化",
+    "方差份额",
+    "锁相",
+    "锚定",
+    "Bootstrap",
+    "Monte Carlo",
+    "Wilcoxon",
+    "BH-FDR",
+    "Rossby",
+    "EOF"
+  ],
+  "banned_calques_zh": {
+    "机理": "机制",
+    "弥合": "解释差异 / 衔接",
+    "表观张力": "表面差异 / 分歧",
+    "物理脉络": "物理主线 / 过程",
+    "物理消歧": "机制辨析",
+    "三级客观评估": "局限与边界分析",
+    "同源模式家族": "模式家族 / 模式谱系",
+    "长历时热浪": "持续性热浪",
+    "框平均": "区域平均",
+    "盒平均": "区域平均",
+    "慢波": "低频振荡 / 准双周分量",
+    "快波": "高频天气尺度扰动",
+    "口径": "定义 / 方案 / 时段",
+    "打通": "衔接 / 贯通",
+    "契合": "一致 / 吻合",
+    "确证": "表明 / 印证 / 支持",
+    "无懈可击": "稳健"
+  },
+  "banned_plot_labels_en": [
+    "Box-mean",
+    "Sub-box",
+    "zero-imput.",
+    "Core Target"
+  ]
+}
