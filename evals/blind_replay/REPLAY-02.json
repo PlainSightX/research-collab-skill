@@ -1,0 +1,73 @@
+{
+  "id": "REPLAY-02",
+  "title": "Stage 4 Blind Replay: Multi-Paragraph Unpolished Shelf-Sea Thermocline Chapter Summary -> Handover Bridge + 0-FAIL/0-WARN Deliverable",
+  "carrier_profile": "manuscript_zh",
+  "preset": "stem-research-and-thesis",
+  "scope": "pack",
+  "before_text": "【第三章核心机理总结】\n- **图 4a 与回归方差比表明**：在 Stage 2 诊断中，Sub-box 框平均浮力频率（Bootstrap `p = 0.0005`）夏季跃升，彻底确证了温跃层阻隔的唯一根源作用。进一步追问：为什么 `oxygen_deficit_v2` 会在盛夏加剧？\n\n基于 0.25° 海洋再分析场，强层结低氧带覆盖 1,248 × 186 km 海域，底层温度距平介于 `-1.40 至 -2.80 K`（残差 -0.00 K），锚系浮标子集（$N = 32$）低氧事件发生率由 46.88% 升至 62.50%（增加 15.62%，超出 10.0 pp 预警线），且直接证明第四章海表增暖 2.0°C 后低氧区面积扩大 35%！",
+  "expected_before_rules": [
+    "bracketed_banner_heading",
+    "banned_domain_calque",
+    "body_bullet_list",
+    "body_decorative_bold",
+    "carrier_or_script_as_subject",
+    "workshop_jargon_leak",
+    "resampling_floor_pvalue",
+    "pseudo_certainty_overclaim",
+    "stage_direction_colon_label",
+    "chinese_four_digit_thousands_comma",
+    "incomplete_2d_unit",
+    "spurious_subgrid_precision",
+    "ascending_negative_interval",
+    "negative_zero",
+    "small_sample_decimal_percentage",
+    "percent_vs_percentage_point_confusion",
+    "cross_chapter_spoiler_leak",
+    "excessive_number_density"
+  ],
+  "handover_bridge": {
+    "appendix_a_soft_spots": [
+      "外海独立航次 CTD 剖面子集样本量较小（N = 14），底层溶解氧负距平符号一致但未达统计显著（p = 0.24），在讨论节明示统计功效边界。",
+      "近岸河口浅水区（水深 < 10 m）受强潮汐混合控制，不适用季节性双层温跃层封顶假设。"
+    ],
+    "appendix_b_frozen_gate_rejections": [
+      "高频内波破碎参数化支线对底层耗氧方差解释增量仅 1%，未通过 AR(1) 红噪声零模型包络检验（p = 0.41），已从第三章正文整条剥离。"
+    ],
+    "appendix_c_carrier_sync": [
+      "同步大论文第三章小结、图 4 图题与答辩幻灯片备注中的空间跨度修约值（1250 km × 190 km）及百分点差值（16 个百分点）。"
+    ]
+  },
+  "cold_eye_audit": [
+    {
+      "question_id": "Q1",
+      "locus": "Paragraph 1 ('Stage 2... Sub-box... oxygen_deficit_v2')",
+      "misalignment": "U1",
+      "rewrite": "Remove internal diagnostic tags and theatrical colon prompt; open with the 1D seasonal thermal-diffusion null model before introducing shelf-slope pycnocline trapping."
+    },
+    {
+      "question_id": "Q2",
+      "locus": "Paragraph 2 ('1,248 x 186 km... -1.40 至 -2.80 K... N=32... 15.62%')",
+      "misalignment": "U2",
+      "rewrite": "Round spatial extent to 1250 km x 190 km to match the 0.25-deg grid, write ascending negative interval '-2.8 至 -1.4 K', replace resampling floor p=0.0005 with 'p < 0.001', and report integer % / 16 个百分点 for N=32."
+    },
+    {
+      "question_id": "Q3",
+      "locus": "Paragraph 1 ('- **图 4a 与回归方差比表明**')",
+      "misalignment": "U3",
+      "rewrite": "Write continuous academic paragraphs with solar radiative heating, pycnocline stratification, and benthic mineralization directly in the grammatical subject slot."
+    },
+    {
+      "question_id": "Q4",
+      "locus": "Paragraph 1 ('彻底确证了温跃层阻隔的唯一根源作用')",
+      "misalignment": "U4",
+      "rewrite": "Eliminate '彻底确证/唯一根源' and distinguish tidal-front onset timing control from post-stratification benthic respiration amplitude amplification."
+    },
+    {
+      "question_id": "Q5",
+      "locus": "Paragraph 2 ('直接证明第四章海表增暖 2.0°C 后低氧区面积扩大 35%')",
+      "misalignment": "U5",
+      "rewrite": "Disclose the underpowered offshore CTD subset (N=14, p=0.24) upfront and replace the Chapter 4 quantitative spoiler with an open forward research question."
+    }
+  ],
+  "after_text": "一维季节热扩散零模型仅能刻画表层增温幅度，无法复现陆架斜坡底部低氧核的窄带空间锚定。入夏后净太阳辐射增强配合弱风消浪，在陆架中层 15–25 m 深度建立强静力稳定温跃层（浮力频率平方较春季跃升逾两倍，p < 0.001，Fig. 4a）；强密度层结将表层复氧通量阻断在跃层之上，迫使底层沉积物有氧矿化持续耗竭残余溶解氧。\n\n基于 0.25° 再分析资料，强层结低氧带沿陆架等深线延伸约 1250 km × 190 km，底层冷水团温度距平介于 -2.8 至 -1.4 K（p < 0.001），32 组锚系浮标实测底层低氧发生率由 47% 升至 62%（增加 16 个百分点）。潮汐混合锋面位置决定层结建立的起始时刻，而跃层封顶后的底栖有机质呼吸主导溶解氧亏损幅值。独立外海航次 CTD 剖面（N = 14）底氧降幅方向一致但未达显著（p = 0.24）；至于上述层结—耗氧耦合机制在长期海表增暖情景下如何演变，留待下一章数值敏感性试验检验。"
+}

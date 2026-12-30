@@ -55,6 +55,14 @@ PRESET_ALIASES: dict[str, str] = {
     "cs-ai-systems": "engineering-project-showcase",
 }
 
+DEFAULT_PRESET_BY_PROFILE: dict[str, str] = {
+    "manuscript_zh": "stem-research-and-thesis",
+    "si_zh": "stem-research-and-thesis",
+    "manuscript_en_tex": "stem-research-and-thesis",
+    "showcase_zh": "engineering-project-showcase",
+    "resume_brief": "engineering-project-showcase",
+}
+
 SKIP_LEDGER_NAMES = frozenset(
     {"STATE.md", "LOG.md", "NOTE.md", "RULES.md", "TOOLS.md", "AGENTS.md", "GEMINI.md", "README.md", "SKILL.md"}
 )
@@ -130,7 +138,20 @@ _CHANGE_PCT_RE = re.compile(
 )
 _DOWNWARD_CHANGE_VERBS = frozenset({"下降", "降低", "减少", "回落", "下滑", "低出"})
 _UPWARD_CHANGE_VERBS = frozenset({"提升", "提高", "增加", "上升", "高出"})
-_EXPLICIT_PP_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:个百分点|pp\b)", flags=re.IGNORECASE)
+_EXPLICIT_PP_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:个百分点|pp\b)", flags=re.IGNORECASE)
+_TRAILING_PP_UNIT_RE = re.compile(r"^\s*(?:[（(]?\s*(?:个百分点|pp\b))", flags=re.IGNORECASE)
+_SAME_SUBJECT_AFTER_COMMA_RE = re.compile(
+    r"^(?:(?:即|仅|约|共|且|并|进而|从而|相当于|意味着|对应|累计|平均|总体|整体|合计|该指标|其|"
+    r"显著|大幅|小幅|微幅|略微|略|进一步|明显|实际|净|直接)\s*)*"
+    r"(?:(?:较|比|相对(?:于)?|相比)\s*[^，,（()）]{1,16}?\s*)?"
+    r"(?:仅|约|共|累计|平均|显著|大幅|小幅|微幅|略微|略|进一步|明显|实际|净|直接)?$"
+)
+_IMMEDIATE_PRE_PAIR_GAP_RE = re.compile(
+    r"^\s*(?:[（(]\s*(?:即|其中|原为?|具体为?)?|(?:——|—|:|：|[,，]\s*即))\s*$"
+)
+_IMMEDIATE_POST_PAIR_MOD_RE = re.compile(
+    r"^\s*(?:仅|约|共|即|累计|平均|总体|整体|合计|显著|大幅|小幅|微幅|略微|略|进一步|明显|实际|净|直接)?\s*$"
+)
 
 # Small-sample decimal percentage (SAMPL: N < 100 with decimal %), guarding against scientific notation / commas / non-sample indices
 _SMALL_N_RE = re.compile(
@@ -399,9 +420,15 @@ _SEC_NUM_PREFIX_RE = re.compile(
 
 _TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$")
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
+_METRIC_UNIT_PAT = (
+    r"(?:%|pp|°C|℃|°|km|m/s|m|cm|mm|hPa|Pa|W/m2|W|J|Hz|GHz|s|ms|us|µs|"
+    r"mg/L|GiB|GB|MB|MiB|KB|TB|K|M|x|×|req/s|ms/tok|tok/s)"
+)
 _PURE_METRIC_SPAN_RE = re.compile(
-    r"^[+-−]?\d[\d,.]*(?:\s*(?:–|—|-|~|to|×|x)\s*[+-−]?\d[\d,.]*)*"
-    r"(?:\s*(?:%|pp|K|°C|℃|km|m|cm|mm|s|ms|us|µs|GiB|GB|MB|MiB|KB|K|M|x|×|req/s|ms/tok|tok/s))?$",
+    rf"^(?:[pP]\s*[=<≤>≥]\s*0?\.\d+(?:[eE][+-−]?\d+)?"
+    rf"(?:\s*[,，;；]\s*[pP]\s*[=<≤>≥]\s*0?\.\d+(?:[eE][+-−]?\d+)?)*"
+    rf"|[+-−]?\d[\d,.]*(?:\s*{_METRIC_UNIT_PAT})?"
+    rf"(?:\s*(?:–|—|-|~|～|to|至|到|×|x|→|->)\s*[+-−]?\d[\d,.]*(?:\s*{_METRIC_UNIT_PAT})?)*)$",
     flags=re.IGNORECASE,
 )
 
@@ -508,20 +535,36 @@ def resolve_preset_path(preset_arg: str) -> tuple[str, Path]:
 
 def discover_project_profile(target: Path, explicit_profile: str = "") -> tuple[Path | None, dict[str, object]]:
     if explicit_profile:
-        p = Path(explicit_profile)
-        return p.resolve().parent.parent, load_structured_config(p, label="Project profile")
+        p = Path(explicit_profile).resolve()
+        ws_dir = p.parent.parent if p.parent.name == ".research-collab" else p.parent
+        return ws_dir, load_structured_config(p, label="Project profile")
 
     start = target.resolve() if target.resolve().is_dir() else target.resolve().parent
     home = Path.home().resolve()
     cur = start
+    fallback_ws_root: Path | None = None
     while True:
-        cand = cur / ".research-collab" / "profile.yaml"
+        rc_dir = cur / ".research-collab"
+        cand = rc_dir / "profile.yaml"
         if cand.is_file():
             return cur, load_structured_config(cand, label="Project profile")
+        if fallback_ws_root is None and (rc_dir / "terminology_ledger.json").is_file():
+            fallback_ws_root = cur
         if cur == cur.parent or cur == home or (cur / ".git").exists():
             break
         cur = cur.parent
-    return None, {}
+    return fallback_ws_root, {}
+
+
+def _merge_layer_rhythm(dst: dict[str, object], layer_cfg: dict[str, object]) -> None:
+    metro = layer_cfg.get("metrology_and_rounding")
+    if isinstance(metro, dict):
+        for num_key in ("max_numbers_per_sentence", "max_numbers_per_resume_bullet", "max_numbers_per_slide"):
+            if num_key in metro:
+                dst[num_key] = metro[num_key]
+    rhythm = layer_cfg.get("sentence_rhythm_zh")
+    if isinstance(rhythm, dict):
+        dst.update(rhythm)
 
 
 def resolve_effective_config(
@@ -531,6 +574,7 @@ def resolve_effective_config(
     terminology_arg: str,
     project_profile_arg: str,
     target: Path,
+    profile: str = "",
 ) -> tuple[str, str, dict[str, object]]:
     """Merge configuration according to 4-level `--scope {auto, global, pack, project, <subscope>}`."""
     if scope_arg == "global":
@@ -570,7 +614,9 @@ def resolve_effective_config(
         for sname, sbody in subscopes.items():
             if not isinstance(sbody, dict):
                 continue
-            prefix = str(sbody.get("path_prefix", sname)).strip("/")
+            raw_prefix = str(sbody.get("path_prefix", sname)).replace("\\", "/").strip()
+            norm_prefix = posixpath.normpath(raw_prefix).strip("/") if raw_prefix else ""
+            prefix = "" if norm_prefix == "." else norm_prefix
             if prefix and (rel_target == prefix or rel_target.startswith(prefix + "/")):
                 if len(prefix) > best_prefix_len:
                     best_prefix_len = len(prefix)
@@ -580,6 +626,8 @@ def resolve_effective_config(
     effective_preset_arg = preset_arg
     if not effective_preset_arg and scope_arg != "pack":
         effective_preset_arg = str(sub_cfg.get("preset") or proj_cfg.get("preset") or "")
+    if not effective_preset_arg and profile:
+        effective_preset_arg = DEFAULT_PRESET_BY_PROFILE.get(profile, "")
 
     preset_name = "none"
     preset_cfg: dict[str, object] = {}
@@ -589,8 +637,14 @@ def resolve_effective_config(
         preset_name = str(preset_cfg.get("name", preset_name))
 
     term_cfg: dict[str, object] = {}
+    auto_term_loaded = False
     if terminology_arg:
         term_cfg = load_structured_config(Path(terminology_arg), label="Terminology ledger")
+    elif scope_arg != "pack" and ws_root is not None:
+        auto_term_path = ws_root / ".research-collab" / "terminology_ledger.json"
+        if auto_term_path.is_file():
+            term_cfg = load_structured_config(auto_term_path, label="Terminology ledger")
+            auto_term_loaded = True
 
     protected_terms: list[str] = [
         *list(preset_cfg.get("protected_terms", [])),  # type: ignore[arg-type]
@@ -598,24 +652,29 @@ def resolve_effective_config(
     ]
     banned_calques: dict[str, str] = dict(preset_cfg.get("banned_calques_zh", {}))  # type: ignore[arg-type]
     banned_plot_labels: list[str] = list(preset_cfg.get("banned_plot_labels_en", []))  # type: ignore[arg-type]
-    rhythm_cfg: dict[str, object] = dict(preset_cfg.get("sentence_rhythm_zh", {}))  # type: ignore[arg-type]
+    rhythm_cfg: dict[str, object] = {}
+    _merge_layer_rhythm(rhythm_cfg, preset_cfg)
 
     if scope_arg != "pack" and proj_cfg:
         protected_terms.extend(list(proj_cfg.get("protected_terms", [])))  # type: ignore[arg-type]
         banned_calques.update(dict(proj_cfg.get("banned_calques_zh", {})))  # type: ignore[arg-type]
         banned_plot_labels.extend(list(proj_cfg.get("banned_plot_labels_en", [])))  # type: ignore[arg-type]
-        rhythm_cfg.update(dict(proj_cfg.get("sentence_rhythm_zh", {})))  # type: ignore[arg-type]
+        _merge_layer_rhythm(rhythm_cfg, proj_cfg)
 
     if scope_arg != "pack" and sub_cfg:
         protected_terms.extend(list(sub_cfg.get("protected_terms", [])))  # type: ignore[arg-type]
         banned_calques.update(dict(sub_cfg.get("banned_calques_zh", {})))  # type: ignore[arg-type]
         banned_plot_labels.extend(list(sub_cfg.get("banned_plot_labels_en", [])))  # type: ignore[arg-type]
-        rhythm_cfg.update(dict(sub_cfg.get("sentence_rhythm_zh", {})))  # type: ignore[arg-type]
+        _merge_layer_rhythm(rhythm_cfg, sub_cfg)
 
     resolved_scope = (
         matched_subscope_name
         if matched_subscope_name
-        else ("project" if (scope_arg == "project" or (scope_arg == "auto" and bool(proj_cfg))) else "pack")
+        else (
+            "project"
+            if (scope_arg == "project" or (scope_arg == "auto" and (bool(proj_cfg) or auto_term_loaded)))
+            else "pack"
+        )
     )
     return resolved_scope, preset_name, {
         "protected_terms": protected_terms,
@@ -630,6 +689,8 @@ def sanitize_inline_markdown(line: str) -> str:
 
     def _repl_code(m: re.Match[str]) -> str:
         inner = m.group(1).strip()
+        if inner in {"-0", "+0"}:
+            return CODE_TOKEN
         if _PURE_METRIC_SPAN_RE.match(inner):
             return inner
         return CODE_TOKEN
@@ -641,11 +702,93 @@ def sanitize_inline_markdown(line: str) -> str:
     return cleaned
 
 
+def _has_unclosed_open_paren(text: str) -> bool:
+    depth = 0
+    for ch in text:
+        if ch in "（(":
+            depth += 1
+        elif ch in "）)" and depth > 0:
+            depth -= 1
+    return depth > 0
+
+
+def _can_pair_pct_and_change(
+    sub_clause: str,
+    p_start: int,
+    p_end: int,
+    c_start: int,
+    c_end: int,
+    pp_diff: float,
+    tol: float,
+) -> bool:
+    """Ensure a `%` delta phrase modifies the same metric as an `a% -> b%` pair without crossing subjects."""
+    if not (p_end <= c_start or c_end <= p_start):
+        return False
+
+    def _matches_same_subject(fragment: str) -> bool:
+        clean = fragment.strip()
+        if _SAME_SUBJECT_AFTER_COMMA_RE.match(clean):
+            return True
+        noun_cand = re.sub(
+            r"(?:仅|约|共|累计|平均|显著|大幅|小幅|微幅|略微|略|进一步|明显|实际|净|直接)\s*$",
+            "",
+            clean,
+        ).strip()
+        immediate_prev_clause = re.split(r"[,，]", sub_clause[:p_start])[-1]
+        return len(noun_cand) >= 2 and noun_cand in immediate_prev_clause
+
+    if c_end <= p_start:
+        # Change phrase precedes `a% -> b%`: only pair when `a% -> b%` is an immediate parenthetical
+        # or appositive explanation (`下降 3.60%（92.40% → 88.80%）`), never across a comma into another metric.
+        gap = sub_clause[c_end:p_start]
+        if _IMMEDIATE_PRE_PAIR_GAP_RE.match(gap):
+            return True
+        if _has_unclosed_open_paren(sub_clause[:c_start]) and not re.search(r"[）)]", gap):
+            if re.match(r"^\s*[,，;；]\s*(?:即|其中|原为?)?\s*$", gap):
+                return True
+        return False
+
+    # `a% -> b%` precedes change phrase (`p_end <= c_start`)
+    gap = sub_clause[p_end:c_start]
+
+    # If `gap` already contains an explicit `pp`/`个百分点` summary of this exact `pp_diff`, do not pair a later `%`.
+    for m_pp in _EXPLICIT_PP_RE.finditer(gap):
+        if abs(float(m_pp.group(1)) - pp_diff) <= tol:
+            return False
+
+    stripped_balanced = re.sub(r"（[^（）]*）|\([^()]*\)", "", gap)
+
+    # Change phrase sits inside a parenthetical opened right after `a% -> b%`
+    # e.g. `由 92.4% 降至 88.8%（下降 3.60%，超出 2.0 pp 门限）`
+    m_open = re.search(r"[（(]", stripped_balanced)
+    if m_open is not None:
+        before_open = stripped_balanced[: m_open.start()]
+        inside_open = stripped_balanced[m_open.end() :]
+        if not before_open.strip():
+            tail = re.split(r"[,，;；]", inside_open)[-1]
+            return _matches_same_subject(tail)
+        return False
+
+    top_gap = re.sub(r"^\s*[）)]\s*", "", stripped_balanced)
+    if not re.search(r"[,，;；]", top_gap):
+        return bool(_IMMEDIATE_POST_PAIR_MOD_RE.match(top_gap))
+
+    if ";" in top_gap or "；" in top_gap or len(re.findall(r"[,，]", top_gap)) > 1:
+        return False
+
+    before_comma, after_comma = re.split(r"[,，]", top_gap, maxsplit=1)
+    if before_comma.strip() not in {"", "时", "后"}:
+        return False
+    return _matches_same_subject(after_comma)
+
+
 def check_percent_vs_pp_confusion(line: str, line_no: int, file_rel: str) -> list[dict[str, object]]:
     issues: list[dict[str, object]] = []
     seen_spans: set[str] = set()
 
     for m in _PROP_DIFF_PCT_RE.finditer(line):
+        if _TRAILING_PP_UNIT_RE.match(line[m.end() :]):
+            continue
         snip = m.group(0)
         seen_spans.add(snip)
         issues.append(
@@ -660,22 +803,22 @@ def check_percent_vs_pp_confusion(line: str, line_no: int, file_rel: str) -> lis
         )
 
     for sub_clause in re.split(r"[。！？!?；;\n]|[,，]\s*(?:同时|此外|而且|并且|另外|然而|但是|但)", line):
-        if _EXPLICIT_PP_RE.search(sub_clause):
-            continue
-        pairs: list[tuple[float, float]] = []
+        pairs: list[tuple[int, int, float, float]] = []
         for pat in (_PAIR_PCT_ARROW_RE, _PAIR_PCT_FROM_TO_RE):
             for pm in pat.finditer(sub_clause):
-                pairs.append((float(pm.group(1)), float(pm.group(2))))
+                pairs.append((pm.start(), pm.end(), float(pm.group(1)), float(pm.group(2))))
         if not pairs:
             continue
         for cm in _CHANGE_PCT_RE.finditer(sub_clause):
+            if _TRAILING_PP_UNIT_RE.match(sub_clause[cm.end() :]):
+                continue
             verb = cm.group(1)
             delta_str = cm.group(2)
             delta = float(delta_str)
             decimals = len(delta_str.split(".")[1]) if "." in delta_str else 0
             tol = 0.55 * (10 ** (-decimals))
             rel_separation = 0.25 if decimals == 0 else max(1.5 * (10 ** (-decimals)), 2.0 * tol)
-            for a, b in pairs:
+            for p_start, p_end, a, b in pairs:
                 if a <= 0:
                     continue
                 if verb in _DOWNWARD_CHANGE_VERBS and not (b < a):
@@ -683,6 +826,8 @@ def check_percent_vs_pp_confusion(line: str, line_no: int, file_rel: str) -> lis
                 if verb in _UPWARD_CHANGE_VERBS and not (b > a):
                     continue
                 pp_diff = abs(a - b)
+                if not _can_pair_pct_and_change(sub_clause, p_start, p_end, cm.start(), cm.end(), pp_diff, tol):
+                    continue
                 rel_diff = (pp_diff / a) * 100.0
                 if abs(pp_diff - delta) <= tol and abs(rel_diff - delta) > rel_separation:
                     snip = cm.group(0)
@@ -1318,8 +1463,8 @@ def audit_prose_file(
     flagged_text_card_table = False
 
     max_hanzi = int(rhythm_cfg.get("max_sentence_hanzi", 120 if eff_profile == "showcase_zh" else 125))
-    max_vis = int(rhythm_cfg.get("max_visible_chars", 185))
-    max_paren = int(rhythm_cfg.get("max_parenthetical_chars", 24))
+    max_vis = int(rhythm_cfg.get("max_visible_chars", 240 if eff_profile == "showcase_zh" else 185))
+    max_paren = int(rhythm_cfg.get("max_parenthetical_chars", 36 if eff_profile == "showcase_zh" else 24))
     max_nums = int(
         rhythm_cfg.get(
             "max_numbers_per_resume_bullet" if is_resume_brief else "max_numbers_per_sentence",
@@ -1674,6 +1819,14 @@ def audit_prose_file(
                         "message": "Avoid inline Markdown bolding ('**') inside formal academic paragraphs.",
                     }
                 )
+
+        if (
+            eff_profile in {"manuscript_zh", "showcase_zh"}
+            and section_kind == "body"
+            and not is_table_row
+            and not stripped.startswith((">", "[对应"))
+            and not is_standalone_caption
+        ):
             for pm in re.findall(r"[（(]([^（）()]+)[）)]", line):
                 if len(_CJK_RE.findall(pm)) >= max_paren or len(pm) >= max_paren * 3:
                     long_parens += 1
@@ -2416,20 +2569,34 @@ def _load_ooxml_rels(zf: zipfile.ZipFile, part_path: str) -> dict[str, tuple[str
     return out
 
 
+_SLIDE_LEADING_ORDINAL_RE = re.compile(
+    r"^\s*(?:[-*+•]\s*)?(?:(?:\d+\.)+\s*|\d+[.、)]\s*|[（(]\d+[）)]\s*)"
+)
+
+
 def _audit_ppt_text_block(
     *,
     text: str,
     is_title: bool,
     is_notes: bool,
     slide_no: int,
+    line_no: int | None = None,
     file_rel: str,
     scope: str,
     automaton: CompiledTermAutomaton,
-) -> tuple[list[dict[str, object]], int]:
+) -> tuple[list[dict[str, object]], int, int]:
     """Audit a single slide title, visible body paragraph, or speaker-notes paragraph."""
     issues: list[dict[str, object]] = []
     enforce_pack = scope != "global"
+    report_line = line_no if line_no is not None else slide_no
     pval_count = len(_PPT_PVAL_RE.findall(text)) if not is_notes else 0
+
+    sanitized_text = sanitize_inline_markdown(text)
+    if not is_notes:
+        stripped_for_nums = _SLIDE_LEADING_ORDINAL_RE.sub("", sanitized_text)
+        num_count = _count_metric_numbers(stripped_for_nums)
+    else:
+        num_count = 0
 
     if is_title and _PPT_PVAL_RE.search(text):
         issues.append(
@@ -2437,7 +2604,7 @@ def _audit_ppt_text_block(
                 "severity": "FAIL",
                 "rule": "slide_title_embedded_pvalue",
                 "file": file_rel,
-                "line": slide_no,
+                "line": report_line,
                 "snippet": text[:60],
                 "message": f"Slide {slide_no} takeaway title embeds a p-value; keep titles purely mechanistic/conclusive and place test stats in callouts or notes.",
             }
@@ -2450,15 +2617,39 @@ def _audit_ppt_text_block(
                     "severity": "FAIL",
                     "rule": "slide_percentage_overprecision",
                     "file": file_rel,
-                    "line": slide_no,
+                    "line": report_line,
                     "snippet": m_pct.group(0),
                     "message": f"Slide {slide_no} visible text reports >=2-decimal percentage '{m_pct.group(0)}'; round slide percentages to integer or 1 decimal place.",
                 }
             )
 
-    issues.extend(check_universal_invariants(text, slide_no, file_rel))
+    issues.extend(check_universal_invariants(sanitized_text, report_line, file_rel))
+
+    for pat, msg in _REDUP_ZH_PATTERNS:
+        for m_rd in pat.finditer(sanitized_text):
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "synonymous_reduplication",
+                    "file": file_rel,
+                    "line": report_line,
+                    "snippet": m_rd.group(0),
+                    "message": f"Slide {slide_no}: {msg}",
+                }
+            )
 
     if enforce_pack:
+        for m_fc in _ZH_FOUR_DIGIT_COMMA_RE.finditer(sanitized_text):
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "chinese_four_digit_thousands_comma",
+                    "file": file_rel,
+                    "line": report_line,
+                    "snippet": m_fc.group(0),
+                    "message": f"Slide {slide_no} four-digit quantity '{m_fc.group(0)}' uses an English thousands comma in Chinese prose (per GB/T 15835, omit comma on 4-digit numbers).",
+                }
+            )
         masked_text = automaton.mask_protected(text)
         for m_wj in _WORKSHOP_TAG_RE.finditer(masked_text):
             issues.append(
@@ -2466,31 +2657,43 @@ def _audit_ppt_text_block(
                     "severity": "FAIL",
                     "rule": "workshop_jargon_leak",
                     "file": file_rel,
-                    "line": slide_no,
+                    "line": report_line,
                     "snippet": m_wj.group(0),
                     "message": f"Slide {slide_no} leaks internal workshop shorthand '{m_wj.group(0)}'.",
                 }
             )
-        for bad, replacement in automaton.scan_banned(text):
+        for bad, replacement in automaton.scan_banned(sanitized_text):
             issues.append(
                 {
                     "severity": "FAIL",
                     "rule": "banned_domain_calque",
                     "file": file_rel,
-                    "line": slide_no,
+                    "line": report_line,
                     "snippet": bad,
                     "message": f"Slide {slide_no} uses disallowed calque/buzzword '{bad}'; prefer '{replacement}'.",
                 }
             )
-        for m_oc in _OVERCLAIM_RE.finditer(masked_text):
+        masked_sanitized = automaton.mask_protected(sanitized_text)
+        for m_oc in _OVERCLAIM_RE.finditer(masked_sanitized):
             issues.append(
                 {
                     "severity": "FAIL",
                     "rule": "pseudo_certainty_overclaim",
                     "file": file_rel,
-                    "line": slide_no,
+                    "line": report_line,
                     "snippet": m_oc.group(0),
                     "message": f"Slide {slide_no} contains uncalibrated overclaim '{m_oc.group(0)}'.",
+                }
+            )
+        for m_ph in _POST_HOC_ROUNDING_RE.finditer(sanitized_text):
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "post_hoc_gate_rounding",
+                    "file": file_rel,
+                    "line": report_line,
+                    "snippet": m_ph.group(0),
+                    "message": f"Slide {slide_no} rounds up sub-threshold metrics post hoc to pass a pre-frozen quality gate.",
                 }
             )
         for m_ct in _PPT_COURTESY_RE.finditer(text):
@@ -2499,7 +2702,7 @@ def _audit_ppt_text_block(
                     "severity": "FAIL",
                     "rule": "slide_stage_courtesy_cliche",
                     "file": file_rel,
-                    "line": slide_no,
+                    "line": report_line,
                     "snippet": m_ct.group(0),
                     "message": f"Slide {slide_no} contains theatrical stage courtesy cliché '{m_ct.group(0)}'.",
                 }
@@ -2510,12 +2713,12 @@ def _audit_ppt_text_block(
                     "severity": "FAIL",
                     "rule": "slide_venue_or_apc_leak",
                     "file": file_rel,
-                    "line": slide_no,
+                    "line": report_line,
                     "snippet": m_va.group(0),
                     "message": f"Slide {slide_no} leaks target submission venue or APC ('{m_va.group(0)}').",
                 }
             )
-        for m_sr in _SLIDE_REF_RE.finditer(text):
+        for m_sr in _SLIDE_REF_RE.finditer(sanitized_text):
             tok = (m_sr.group(1) or m_sr.group(2) or m_sr.group(0)).strip()
             ptok = re.search(r"P\d+", tok)
             if ptok and ptok.group(0) in _EXEMPT_QUANTILES:
@@ -2525,24 +2728,24 @@ def _audit_ppt_text_block(
                     "severity": "FAIL",
                     "rule": "inline_slide_ref_leak",
                     "file": file_rel,
-                    "line": slide_no,
+                    "line": report_line,
                     "snippet": m_sr.group(0),
                     "message": f"Slide {slide_no} hardcodes raw slide number '{m_sr.group(0)}' inside text/notes.",
                 }
             )
-        for m_sp in _CROSS_CHAPTER_SPOILER_RE.finditer(text):
+        for m_sp in _CROSS_CHAPTER_SPOILER_RE.finditer(sanitized_text):
             issues.append(
                 {
                     "severity": "FAIL",
                     "rule": "cross_chapter_spoiler_leak",
                     "file": file_rel,
-                    "line": slide_no,
+                    "line": report_line,
                     "snippet": m_sp.group(0),
                     "message": f"Slide {slide_no} prematurely spoils conclusions from a subsequent chapter.",
                 }
             )
 
-    return issues, pval_count
+    return issues, pval_count, num_count
 
 
 def audit_pptx_archive(
@@ -2550,10 +2753,12 @@ def audit_pptx_archive(
     file_rel: str,
     scope: str,
     automaton: CompiledTermAutomaton,
+    rhythm_cfg: dict[str, object] | None = None,
     check_split_fonts: bool = False,
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     issues: list[dict[str, object]] = []
     slides_audited = 0
+    max_slide_nums = int((rhythm_cfg or {}).get("max_numbers_per_slide", 6))
 
     try:
         zf_ctx = zipfile.ZipFile(path, "r")
@@ -2593,9 +2798,11 @@ def audit_pptx_archive(
                 slide_rels = _load_ooxml_rels(zf, slide_part)
                 sroot = ET.fromstring(zf.read(slide_part))
                 visible_pvals = 0
+                visible_nums = 0
 
-                def _inspect_tx_container(container: ET.Element, *, is_title: bool) -> int:
+                def _inspect_tx_container(container: ET.Element, *, is_title: bool) -> tuple[int, int]:
                     pvals_here = 0
+                    nums_here = 0
                     for t_elem in container.findall(".//a:t", _OOXML_NS):
                         t_val = t_elem.text or ""
                         if "\n" in t_val or "\r" in t_val or "`" in t_val:
@@ -2634,7 +2841,7 @@ def audit_pptx_archive(
                         p_text = "".join((t.text or "") for t in p_elem.findall(".//a:t", _OOXML_NS)).strip()
                         if not p_text:
                             continue
-                        blk_issues, pcnt = _audit_ppt_text_block(
+                        blk_issues, pcnt, ncnt = _audit_ppt_text_block(
                             text=p_text,
                             is_title=is_title,
                             is_notes=False,
@@ -2645,7 +2852,8 @@ def audit_pptx_archive(
                         )
                         issues.extend(blk_issues)
                         pvals_here += pcnt
-                    return pvals_here
+                        nums_here += ncnt
+                    return pvals_here, nums_here
 
                 # 1. Shapes & `<p:graphicFrame>` table cells (`<a:tbl>//<a:tc>`) visible `<a:t>` inspection
                 for sp in sroot.findall(".//p:sp", _OOXML_NS):
@@ -2671,10 +2879,14 @@ def audit_pptx_archive(
                                     "message": f"Slide {slide_no} shape alt-text leaks workshop shorthand '{m_wj.group(0)}'.",
                                 }
                             )
-                    visible_pvals += _inspect_tx_container(sp, is_title=is_title)
+                    sp_pvals, sp_nums = _inspect_tx_container(sp, is_title=is_title)
+                    visible_pvals += sp_pvals
+                    visible_nums += sp_nums
 
                 for tc in sroot.findall(".//p:graphicFrame//a:tbl//a:tc", _OOXML_NS):
-                    visible_pvals += _inspect_tx_container(tc, is_title=False)
+                    tc_pvals, tc_nums = _inspect_tx_container(tc, is_title=False)
+                    visible_pvals += tc_pvals
+                    visible_nums += tc_nums
 
                 if visible_pvals > 2:
                     issues.append(
@@ -2685,6 +2897,20 @@ def audit_pptx_archive(
                             "line": slide_no,
                             "snippet": f"p-values={visible_pvals}",
                             "message": f"Slide {slide_no} displays {visible_pvals} p-values on screen (cap: 2); move secondary statistics to speaker notes or backup slides.",
+                        }
+                    )
+                if scope != "global" and visible_nums > max_slide_nums:
+                    issues.append(
+                        {
+                            "severity": "WARN",
+                            "rule": "excessive_number_density",
+                            "file": file_rel,
+                            "line": slide_no,
+                            "snippet": f"numbers={visible_nums}",
+                            "message": (
+                                f"Slide {slide_no} packs {visible_nums} visible core numeric tokens (cap: {max_slide_nums}); "
+                                "keep headline numbers concise on screen and move detailed breakdowns to speaker notes or backup slides."
+                            ),
                         }
                     )
 
@@ -2790,7 +3016,7 @@ def audit_pptx_archive(
                                 n_text = "".join((t.text or "") for t in p_elem.findall(".//a:t", _OOXML_NS)).strip()
                                 if not n_text:
                                     continue
-                                n_issues, _ = _audit_ppt_text_block(
+                                n_issues, _, _ = _audit_ppt_text_block(
                                     text=n_text,
                                     is_title=False,
                                     is_notes=True,
@@ -2820,34 +3046,89 @@ def audit_ppt_markdown_script(
     file_rel: str,
     scope: str,
     automaton: CompiledTermAutomaton,
+    rhythm_cfg: dict[str, object] | None = None,
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     """Audit a Markdown slide outline (`# Title` / `标题：` + body + `备注：` / `Notes:`) under `ppt_zh`."""
     raw = path.read_text(encoding="utf-8", errors="replace")
     issues: list[dict[str, object]] = []
+    max_slide_nums = int((rhythm_cfg or {}).get("max_numbers_per_slide", 6))
     slide_no = 1
+    slide_start_line = 1
+    has_slide_content = False
     visible_pvals = 0
+    visible_nums = 0
     in_notes_section = False
+    in_code_fence = False
+    in_html_comment = False
 
-    for idx, line in enumerate(raw.splitlines(), start=1):
+    def _flush_slide_aggregates() -> None:
+        if visible_pvals > 2:
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "slide_excessive_pvalues",
+                    "file": file_rel,
+                    "line": slide_start_line,
+                    "snippet": f"p-values={visible_pvals}",
+                    "message": f"Slide {slide_no} displays {visible_pvals} p-values on screen (cap: 2).",
+                }
+            )
+        if scope != "global" and visible_nums > max_slide_nums:
+            issues.append(
+                {
+                    "severity": "WARN",
+                    "rule": "excessive_number_density",
+                    "file": file_rel,
+                    "line": slide_start_line,
+                    "snippet": f"numbers={visible_nums}",
+                    "message": (
+                        f"Slide {slide_no} packs {visible_nums} visible core numeric tokens (cap: {max_slide_nums}); "
+                        "keep headline numbers concise on screen and move detailed breakdowns to speaker notes or backup slides."
+                    ),
+                }
+            )
+
+    for idx, raw_line in enumerate(raw.splitlines(), start=1):
+        s_fence = raw_line.strip()
+        if s_fence.startswith(("```", "~~~")):
+            in_code_fence = not in_code_fence
+            continue
+        if in_code_fence:
+            continue
+
+        line = raw_line
+        if in_html_comment:
+            if "-->" in line:
+                line = line.split("-->", 1)[1]
+                in_html_comment = False
+            else:
+                continue
+        while "<!--" in line:
+            pre, post = line.split("<!--", 1)
+            if "-->" in post:
+                line = pre + post.split("-->", 1)[1]
+            else:
+                line = pre
+                in_html_comment = True
+                break
+
         s = line.strip()
         if not s:
             continue
         if s == "---":
-            if visible_pvals > 2:
-                issues.append(
-                    {
-                        "severity": "FAIL",
-                        "rule": "slide_excessive_pvalues",
-                        "file": file_rel,
-                        "line": slide_no,
-                        "snippet": f"p-values={visible_pvals}",
-                        "message": f"Slide {slide_no} displays {visible_pvals} p-values on screen (cap: 2).",
-                    }
-                )
-            slide_no += 1
-            visible_pvals = 0
-            in_notes_section = False
+            if has_slide_content:
+                _flush_slide_aggregates()
+                slide_no += 1
+                slide_start_line = idx + 1
+                has_slide_content = False
+                visible_pvals = 0
+                visible_nums = 0
+                in_notes_section = False
             continue
+
+        if not has_slide_content:
+            slide_start_line = idx
+            has_slide_content = True
 
         is_title = False
         is_notes = in_notes_section
@@ -2869,30 +3150,23 @@ def audit_ppt_markdown_script(
             if not content:
                 continue
 
-        blk_issues, pcnt = _audit_ppt_text_block(
+        blk_issues, pcnt, ncnt = _audit_ppt_text_block(
             text=content,
             is_title=is_title,
             is_notes=is_notes,
-            slide_no=idx,
+            slide_no=slide_no,
+            line_no=idx,
             file_rel=file_rel,
             scope=scope,
             automaton=automaton,
         )
         issues.extend(blk_issues)
         visible_pvals += pcnt
+        visible_nums += ncnt
 
-    if visible_pvals > 2:
-        issues.append(
-            {
-                "severity": "FAIL",
-                "rule": "slide_excessive_pvalues",
-                "file": file_rel,
-                "line": slide_no,
-                "snippet": f"p-values={visible_pvals}",
-                "message": f"Slide {slide_no} displays {visible_pvals} p-values on screen (cap: 2).",
-            }
-        )
-    return issues, {"file": file_rel, "slides_audited": slide_no}
+    _flush_slide_aggregates()
+    slides_audited = 0 if not raw.strip() else (slide_no if has_slide_content else max(0, slide_no - 1))
+    return issues, {"file": file_rel, "slides_audited": slides_audited}
 
 
 def collect_target_files(target: Path, profile: str) -> list[Path]:
@@ -2952,52 +3226,84 @@ def main() -> int:
 
     target = Path(args.target)
     files = collect_target_files(target, args.profile)
-    resolved_scope, preset_name, eff_cfg = resolve_effective_config(
+    top_scope, top_preset, _ = resolve_effective_config(
         scope_arg=args.scope,
         preset_arg=args.preset,
         terminology_arg=args.terminology,
         project_profile_arg=args.project_profile,
         target=target,
+        profile=args.profile,
     )
-
-    automaton = CompiledTermAutomaton(
-        list(eff_cfg["protected_terms"]),  # type: ignore[arg-type]
-        dict(eff_cfg["banned_calques_zh"]),  # type: ignore[arg-type]
-    )
-    banned_plot_labels = list(eff_cfg["banned_plot_labels_en"])  # type: ignore[arg-type]
-    rhythm_cfg = dict(eff_cfg["sentence_rhythm_zh"])  # type: ignore[arg-type]
 
     base_dir = target if target.is_dir() else target.parent
     all_issues: list[dict[str, object]] = []
     all_metrics: list[dict[str, object]] = []
+    file_scopes: list[str] = []
+    file_presets: list[str] = []
 
     for fpath in files:
+        f_scope, f_preset, f_cfg = resolve_effective_config(
+            scope_arg=args.scope,
+            preset_arg=args.preset,
+            terminology_arg=args.terminology,
+            project_profile_arg=args.project_profile,
+            target=fpath,
+            profile=args.profile,
+        )
+        file_scopes.append(f_scope)
+        file_presets.append(f_preset)
+
+        automaton = CompiledTermAutomaton(
+            list(f_cfg["protected_terms"]),  # type: ignore[arg-type]
+            dict(f_cfg["banned_calques_zh"]),  # type: ignore[arg-type]
+        )
+        banned_plot_labels = list(f_cfg["banned_plot_labels_en"])  # type: ignore[arg-type]
+        rhythm_cfg = dict(f_cfg["sentence_rhythm_zh"])  # type: ignore[arg-type]
+
         rel = fpath.relative_to(base_dir).as_posix() if fpath != target else fpath.name
         if args.profile == "plot_py":
-            iss, met = audit_plot_py(fpath, rel, resolved_scope, banned_plot_labels)
+            iss, met = audit_plot_py(fpath, rel, f_scope, banned_plot_labels)
         elif args.profile == "ppt_zh":
             if fpath.suffix.lower() == ".pptx":
                 iss, met = audit_pptx_archive(
                     fpath,
                     rel,
-                    resolved_scope,
+                    f_scope,
                     automaton,
+                    rhythm_cfg=rhythm_cfg,
                     check_split_fonts=args.check_split_fonts,
                 )
             else:
-                iss, met = audit_ppt_markdown_script(fpath, rel, resolved_scope, automaton)
+                iss, met = audit_ppt_markdown_script(
+                    fpath,
+                    rel,
+                    f_scope,
+                    automaton,
+                    rhythm_cfg=rhythm_cfg,
+                )
         else:
             iss, met = audit_prose_file(
                 fpath,
                 rel,
                 args.profile,
                 args.subprofile,
-                resolved_scope,
+                f_scope,
                 automaton,
                 rhythm_cfg,
             )
+        met["scope"] = f_scope
+        met["preset"] = f_preset
         all_issues.extend(iss)
         all_metrics.append(met)
+
+    unique_scopes = list(dict.fromkeys(file_scopes))
+    unique_presets = list(dict.fromkeys(file_presets))
+    resolved_scope = unique_scopes[0] if len(unique_scopes) == 1 else top_scope
+    preset_name = (
+        unique_presets[0]
+        if len(unique_presets) == 1
+        else ("+".join(unique_presets) if unique_presets else top_preset)
+    )
 
     fail_count = sum(1 for i in all_issues if i["severity"] == "FAIL")
     warn_count = sum(1 for i in all_issues if i["severity"] == "WARN")

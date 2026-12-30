@@ -34,7 +34,8 @@ research-collab-skill/
 │       └── manuscript_audit.py         # 4-scope x 6-carrier math/typo/citation, 2-pass AST & OOXML PPTX gate
 ├── evals/                              # 100% desensitized dual-track benchmark fixtures
 │   ├── golden_counterexamples/         # 10 Before -> Diagnosis -> After cases (EVAL-S01..S05, EVAL-E01..E05)
-│   └── positive_controls/              # 8 zero-false-positive boundary guards (PC-01..PC-08)
+│   ├── positive_controls/              # 8 zero-false-positive boundary guards (PC-01..PC-08)
+│   └── blind_replay/                   # Dual-track Stage 4 blind replay fixtures (REPLAY-01..REPLAY-02)
 └── tools/
     ├── check_public_tree.py            # Public hygiene scanner with external private-pattern isolation
     └── install_symlinks.sh             # Zero-copy symlink installer for Antigravity, Claude, Codex & Cursor

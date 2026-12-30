@@ -61,7 +61,7 @@ Consult [`manifest.yaml`](./manifest.yaml) to load only the reference protocols 
 - Enforce four-tier vetting: ① artifact/boundary check; ② zero-cost strong baseline / null-model calibration with effect size; ③ holdout or cross-source check; ④ 10-second primary-observable self-evidence.
 
 ### Stage 2 — `Verify & Handover` (Read-Only Penetration & Bridge First)
-- Perform a full read-only penetration audit on existing drafts before editing.
+- Perform a full read-only penetration audit (including `Q1–Q5` misalignment diagnosis) on existing drafts before editing.
 - Follow [`references/handover-and-redteam.md`](./references/handover-and-redteam.md) to land the plain-spoken **Handover Narrative Bridge** (`main narrative` + `Appendix A` soft spots/degradation + `Appendix B` retired dead-ends/frozen-gate misses + `Appendix C` cross-carrier sync ledger) and obtain human sign-off **before** downstream PPT, README, or multi-chapter edits.
 
 ### Stage 3 — `Prototype` (Single Sample & Real-Data A/B Tasting)
@@ -69,10 +69,10 @@ Consult [`manifest.yaml`](./manifest.yaml) to load only the reference protocols 
 - Render Just-in-Time `Option A vs. Option B` previews on **real verified data or the actual opening paragraph** when style choices remain unset.
 
 ### Stage 4 — `Draft, Red-Team & Defense` (Dual-Speed Gates & Cold-Eye Q1–Q5)
-1. **Rhetorical Exemplar Grounding**: Query `exemplar_rag.py query --move <move>` across the 8 cross-front moves (`intro_gap_framing`, `method_justification`, `results_finding_lead`, `figure_callout_weave`, `ablation_decomposition`, `mechanistic_synthesis`, `limitation_hedging`, `thesis_chapter_bridge`) with strict fact isolation.
+1. **Rhetorical Exemplar Grounding**: When `.research-collab/exemplar_slices.jsonl` exists (or after running `ingest` on author exemplars), call `exemplar_rag.py query --move <move>` across the 8 cross-front moves (`intro_gap_framing`, `method_justification`, `results_finding_lead`, `figure_callout_weave`, `ablation_decomposition`, `mechanistic_synthesis`, `limitation_hedging`, `thesis_chapter_bridge`) with strict fact isolation; in cold-start workspaces without exemplars, draft directly against `U1–U5` and preset rhythm targets.
 2. **Dual-Speed Auditing**: Queue mid-draft terminology discoveries into `lessons.jsonl` without breaking flow; at chapter/repo freeze, execute a **Backward Retroactive Scan** from the last paragraph back to the opening to eliminate early-section drift.
-3. **Deterministic Multi-Carrier Gate (`0 FAIL`)**: Run `manuscript_audit.py` across the matching `--scope` (`auto|global|pack|project|<subscope>`) and `--profile` (`manuscript_zh|si_zh|manuscript_en_tex|showcase_zh|resume_brief|plot_py|ppt_zh`).
-4. **Cold-Eye 5-Question Red Team (`Q1–Q5`)**: Dispatch a fresh zero-context read-only subagent to audit `Q1–Q5` and run live falsification searches on any exclusivity or upstream-PR claim per [`references/handover-and-redteam.md`](./references/handover-and-redteam.md).
+3. **Deterministic Multi-Carrier Gate (`0 FAIL`)**: Run `manuscript_audit.py` across the matching `--scope` (`auto|global|pack|project|<subscope>`) and `--profile` (`manuscript_zh|si_zh|manuscript_en_tex|showcase_zh|resume_brief|plot_py|ppt_zh`). When `--preset` or `--terminology` is omitted, `auto`/`pack`/`project` auto-routes the track starter pack by `--profile` and `auto`/`project` auto-loads `.research-collab/terminology_ledger.json` if present.
+4. **Cold-Eye 5-Question Red Team (`Q1–Q5`)**: After `0 FAIL`, dispatch a fresh zero-context read-only subagent for final `Q1–Q5` blind auditing and live falsification searches on any exclusivity or upstream-PR claim per [`references/handover-and-redteam.md`](./references/handover-and-redteam.md).
 5. **Metabolic Rule Retirement**: Follow [`references/anti-ossification-memory.md`](./references/anti-ossification-memory.md); whenever a lesson is promoted into a deterministic script rule or structural contract, immediately retire it via `lesson-retire --superseded-by <rule_id>`.
 
 ## Deterministic Audit Matrix (`manuscript_audit.py`)

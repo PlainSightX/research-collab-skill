@@ -14,6 +14,7 @@ Whenever asked to audit, revise, or consolidate an existing manuscript, README, 
    - **One-Time Sealing & Causal Closure**: Are masks, filters, hardware concurrency, and frozen adoption gates sealed once in Methods/Setup, with strictly forward figure numbering (`Fig. 1 -> Fig. N`) and zero orphan zero-gain sub-analyses?
    - **Citation & Upstream Provenance**: Does every cited paper or upstream commit/PR match the exact direction, regime, and terminal status attributed to it?
    - **Text–Cache–Figure–Slide Parity**: Do signs, sample sizes $N$, units (`%` vs. `pp`), and one-step rounded values agree across all carriers?
+   - **Incoming-Draft `Q1–Q5` Diagnosis**: Apply the `Q1–Q5` questions (Section 4) during Stage 2 penetration to map every `U1–U5` misalignment before drafting the Handover Narrative Bridge.
 3. **Single Clean Landing**: Present a grouped **Diagnosis + Author Decision Checklist** (`2–7` genuine trade-offs with recommended defaults), await sign-off, then land edits cleanly and verify with `manuscript_audit.py`.
 
 ---
@@ -43,7 +44,11 @@ When transitioning from raw experiments/code to a thesis merge, advisor defense 
 
 ## 4. Cold-Eye 5-Question Red Team (`Q1–Q5`) & Live Falsification Contract
 
-After `manuscript_audit.py` achieves `0 FAIL`, dispatch a **fresh zero-context read-only subagent** (given *only* the deliverable text and rendered figures/tables—no drafting chat history) to audit every section against `Q1–Q5`. Ban generic praise; every finding must report **`Paragraph/Slide Locus -> Misalignment Axis (U1–U5) -> Concrete Rewrite`**:
+`Q1–Q5` serves **two** mandatory checkpoints in the delivery lifecycle:
+1. **Stage 2 Incoming-Draft Penetration Diagnosis**: Expose `U1–U5` structural drift on unpolished drafts (`before_text`) prior to authoring the Handover Narrative Bridge and landing rewrites.
+2. **Stage 4 Post-`0 FAIL` Final Blind Audit**: After `manuscript_audit.py` achieves `0 FAIL`, dispatch a **fresh zero-context read-only subagent** (given *only* the finished deliverable text and rendered figures/tables—no drafting chat history) to audit every section against `Q1–Q5`.
+
+Ban generic praise; every finding must report **`Paragraph/Slide Locus -> Misalignment Axis (U1–U5) -> Concrete Rewrite`**:
 
 - **`Q1` (Strong Baseline & 10-Second Self-Evidence)**: Stripping away internal module names, how much does the dumbest 1-line config / persistence / null-model baseline already achieve? Can a senior outsider grasp the core increment or isolation boundary from the first figure/table in 10 seconds?
 - **`Q2` (Precision Justification & Inferential Rent)**: Does every decimal place match grid spacing, `SE`, sample size $N$, or multi-run load variance? If a number is deleted, does any downstream physical inference or bottleneck judgment break? (If not, delete it.)

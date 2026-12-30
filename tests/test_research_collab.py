@@ -20,7 +20,7 @@ DEFAULT_EXTERNAL_PATTERNS = Path.home() / ".config" / "research-collab" / "priva
 
 GOLDEN_EVAL_FILES = sorted((REPO_ROOT / "evals" / "golden_counterexamples").glob("EVAL-*.json"))
 POSITIVE_CONTROL_FILES = sorted((REPO_ROOT / "evals" / "positive_controls").glob("PC-*.json"))
-BLIND_REPLAY_FILE = REPO_ROOT / "evals" / "blind_replay" / "REPLAY-01.json"
+BLIND_REPLAY_FILES = sorted((REPO_ROOT / "evals" / "blind_replay").glob("REPLAY-*.json"))
 
 
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -938,10 +938,12 @@ def test_evals_positive_controls_zero_false_positives(pc_file: Path, tmp_path: P
     assert payload["fail_count"] == 0 and payload["warn_count"] == 0, payload["issues"]
 
 
-def test_stage4_end_to_end_blind_replay_pipeline(tmp_path: Path) -> None:
+@pytest.mark.parametrize("replay_file", BLIND_REPLAY_FILES, ids=lambda p: p.stem)
+def test_stage4_end_to_end_blind_replay_pipeline(replay_file: Path, tmp_path: Path) -> None:
     assert len(GOLDEN_EVAL_FILES) == 10
     assert len(POSITIVE_CONTROL_FILES) == 8
-    replay = json.loads(BLIND_REPLAY_FILE.read_text(encoding="utf-8"))
+    assert len(BLIND_REPLAY_FILES) == 2
+    replay = json.loads(replay_file.read_text(encoding="utf-8"))
 
     # 1. Before pass on multi-paragraph unpolished summary
     before_md = tmp_path / "replay_before.md"
@@ -965,6 +967,25 @@ def test_stage4_end_to_end_blind_replay_pipeline(tmp_path: Path) -> None:
     b_rules = {i["rule"] for i in json.loads(rep_b.read_text(encoding="utf-8"))["issues"]}
     assert b_rules == set(replay["expected_before_rules"])
     assert {q["question_id"] for q in replay["cold_eye_audit"]} == {"Q1", "Q2", "Q3", "Q4", "Q5"}
+
+    # 1b. Zero-config cold-start pass (`--scope auto`, no `--preset`) must auto-select preset and match 100%
+    rep_b_zero = tmp_path / "replay_before_zeroconf.json"
+    rc_bz = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        replay["carrier_profile"],
+        "--scope",
+        "auto",
+        "--target",
+        str(before_md),
+        "--output",
+        str(rep_b_zero),
+        "--strict",
+    )
+    assert rc_bz.returncode == 1
+    bz_payload = json.loads(rep_b_zero.read_text(encoding="utf-8"))
+    assert bz_payload["preset"] == replay["preset"]
+    assert {i["rule"] for i in bz_payload["issues"]} == set(replay["expected_before_rules"])
 
     # 2. After pass + Handover Narrative Bridge Appendix A/B/C verification (`0 FAIL, 0 WARN`)
     bridge = replay["handover_bridge"]
@@ -1564,3 +1585,343 @@ def test_plot_py_advanced_ast_and_pptx_table_group_bmp_webp(tmp_path: Path) -> N
     )
     assert rc_ez.returncode == 1
     assert json.loads(rep_ez.read_text(encoding="utf-8"))["issues"][0]["rule"] == "invalid_pptx_archive"
+
+
+def test_directory_mode_per_file_subscopes_resolution(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    (ws / ".research-collab").mkdir(parents=True)
+    (ws / "services" / "gateway").mkdir(parents=True)
+    (ws / "services" / "storage").mkdir(parents=True)
+
+    (ws / ".research-collab" / "profile.yaml").write_text(
+        json.dumps(
+            {
+                "preset": "engineering-project-showcase",
+                "banned_calques_zh": {"全局泡沫词": "标准组件"},
+                "subscopes": {
+                    "gateway": {
+                        "path_prefix": "./services/gateway/",
+                        "protected_terms": ["组提交赋能桥"],
+                        "banned_calques_zh": {"万能网关": "隔离转发层"},
+                    },
+                    "storage": {
+                        "path_prefix": "services\\storage",
+                        "protected_terms": ["双缓冲抓手池"],
+                        "banned_calques_zh": {"魔法落盘": "顺序追加写"},
+                    },
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    # Root README sits in `project` scope (neither `组提交赋能桥` nor `双缓冲抓手池` is protected here)
+    (ws / "README.md").write_text("主线采用全局泡沫词，暂未接入组提交赋能桥。\n", encoding="utf-8")
+    # Gateway review sits in `gateway` subscope (`组提交赋能桥` protected; `万能网关` banned)
+    (ws / "services" / "gateway" / "review.md").write_text("组提交赋能桥替代了旧版万能网关。\n", encoding="utf-8")
+    # Storage bench sits in `storage` subscope (`双缓冲抓手池` protected; `魔法落盘` banned; `万能网关` not banned here)
+    (ws / "services" / "storage" / "bench.md").write_text("双缓冲抓手池消除了魔法落盘与旧万能网关开销。\n", encoding="utf-8")
+
+    rep_dir = tmp_path / "rep_ws_dir.json"
+    rc_dir = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--scope",
+        "auto",
+        "--target",
+        str(ws),
+        "--output",
+        str(rep_dir),
+        "--strict",
+    )
+    assert rc_dir.returncode == 1
+    payload = json.loads(rep_dir.read_text(encoding="utf-8"))
+    assert payload["files_audited"] == 3
+    scope_by_file = {m["file"]: m["scope"] for m in payload["metrics"]}
+    assert scope_by_file == {
+        "README.md": "project",
+        "services/gateway/review.md": "gateway",
+        "services/storage/bench.md": "storage",
+    }
+
+    hits_by_file: dict[str, list[str]] = {}
+    for iss in payload["issues"]:
+        hits_by_file.setdefault(iss["file"], []).append(iss["snippet"])
+    assert sorted(hits_by_file["README.md"]) == ["全局泡沫词", "赋能"]
+    assert hits_by_file["services/gateway/review.md"] == ["万能网关"]
+    assert hits_by_file["services/storage/bench.md"] == ["魔法落盘"]
+
+    # Auditing a subdirectory whose files all share one subscope reports `scope == "gateway"`
+    rep_gw_dir = tmp_path / "rep_gw_dir.json"
+    run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--scope",
+        "auto",
+        "--target",
+        str(ws / "services" / "gateway"),
+        "--output",
+        str(rep_gw_dir),
+    )
+    assert json.loads(rep_gw_dir.read_text(encoding="utf-8"))["scope"] == "gateway"
+
+
+def test_percent_vs_pp_intra_clause_and_cross_metric_boundaries(tmp_path: Path) -> None:
+    # 1. Intra-clause `pp` elsewhere must NOT suppress catching `%` used for percentage-point drop
+    fn_cases = [
+        "准确率由 92.4% 降至 88.8%（下降 3.60%，超出 2.0 pp 门限）。\n",
+        "准确率由 92.4% 降至 88.8%（超出 2.0 pp 门限，下降 3.60%）。\n",
+        "准确率由 92.4% 降至 88.8%（门限 2.0 pp），下降 3.60%。\n",
+        "准确率由 92.4% 降至 88.8%，显著下降 3.60%。\n",
+    ]
+    for idx, text in enumerate(fn_cases):
+        f_bad = tmp_path / f"pp_fn_{idx}.md"
+        f_bad.write_text(text, encoding="utf-8")
+        rep_bad = tmp_path / f"rep_pp_fn_{idx}.json"
+        rc_bad = run_cli(
+            str(AUDIT_SCRIPT),
+            "--profile",
+            "showcase_zh",
+            "--scope",
+            "global",
+            "--target",
+            str(f_bad),
+            "--output",
+            str(rep_bad),
+            "--strict",
+        )
+        assert rc_bad.returncode == 1, text
+        issues = json.loads(rep_bad.read_text(encoding="utf-8"))["issues"]
+        assert [i["rule"] for i in issues] == ["percent_vs_percentage_point_confusion"]
+        assert issues[0]["snippet"] == "下降 3.60%"
+
+    # 2. Cross-metric coincidental numeric match and explicit trailing `pp` unit must produce 0 false positives
+    fp_clean = tmp_path / "pp_cross_metric_clean.md"
+    fp_clean.write_text(
+        "尾延迟下降 10%，缓存命中率由 90% 降至 80%（下降 10 个百分点）。\n"
+        "请求超时率改善 10%，连接复用率由 90% 降至 80%。\n"
+        "缓存命中率由 90% 降至 80%，尾延迟下降 10%。\n"
+        "尾延迟在首轮压测中保持平稳，缓存命中率由 90% 降至 80%，尾延迟下降 10%。\n"
+        "缓存命中率由 90% 降至 80%（下降 10 个百分点），尾延迟下降 10%。\n"
+        "当缓存命中率由 90% 降至 80% 时尾延迟下降 10%。\n"
+        "准确率由 92.4% 降至 88.8%，下降 3.6% pp。\n",
+        encoding="utf-8",
+    )
+    for scope in ("global", "pack"):
+        rep_clean = tmp_path / f"rep_pp_clean_{scope}.json"
+        rc_clean = run_cli(
+            str(AUDIT_SCRIPT),
+            "--profile",
+            "showcase_zh",
+            "--scope",
+            scope,
+            "--target",
+            str(fp_clean),
+            "--output",
+            str(rep_clean),
+            "--strict",
+        )
+        assert rc_clean.returncode == 0, rep_clean.read_text(encoding="utf-8")
+        clean_data = json.loads(rep_clean.read_text(encoding="utf-8"))
+        assert clean_data["fail_count"] == 0 and clean_data["warn_count"] == 0
+
+
+def test_ppt_zh_slide_vs_line_numbers_text_rules_and_slide_number_cap(tmp_path: Path) -> None:
+    # 1. Single-slide Markdown script with violation on file line 14 must report line=14 and 'Slide 1' (never 'Slide 14')
+    lines = ["# 一、机制概览 -- 冷锋触发与近海潜热反馈"] + [""] * 11 + ["备注：", "误差改善 1.94%（四舍五入达 2% 容忍门限），耗时约 15 ms 左右，跨度 1,350 km。"]
+    assert len(lines) == 14
+    one_slide_md = tmp_path / "one_slide_line14.md"
+    one_slide_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    rep_one = tmp_path / "rep_one_slide.json"
+    rc_one = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "ppt_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(one_slide_md),
+        "--output",
+        str(rep_one),
+        "--strict",
+    )
+    assert rc_one.returncode == 1
+    one_data = json.loads(rep_one.read_text(encoding="utf-8"))
+    assert one_data["metrics"][0]["slides_audited"] == 1
+    assert {i["rule"] for i in one_data["issues"]} == {
+        "post_hoc_gate_rounding",
+        "synonymous_reduplication",
+        "chinese_four_digit_thousands_comma",
+    }
+    for iss in one_data["issues"]:
+        assert iss["line"] == 14
+        assert "Slide 1" in iss["message"]
+        assert "Slide 14" not in iss["message"]
+
+    # 2. `max_numbers_per_slide: 6` cap: 6 visible core numbers (+ bullet ordinals + speaker-note numbers) -> 0 WARN;
+    #    7 visible core numbers on Slide 2 -> WARN `excessive_number_density` on Slide 2
+    two_slides_md = tmp_path / "two_slides_nums.md"
+    two_slides_md.write_text(
+        "# 一、稳态吞吐概览\n"
+        "1. 并发 16 路下中位延迟由 15.8 ms 降至 4.2 ms\n"
+        "2. 吞吐由 120 req/s 升至 310 req/s，错误率低于 0.2%\n"
+        "备注：补充 7、8、9、10、11、12、13 共七项内部参考值不计入正片可见数字。\n"
+        "---\n"
+        "# 二、过载参数堆砌页\n"
+        "- 正片塞入 1、2、3、4、5、6、7 共七个可见核心数字\n",
+        encoding="utf-8",
+    )
+    rep_two = tmp_path / "rep_two_slides.json"
+    rc_two = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "ppt_zh",
+        "--preset",
+        "engineering-project-showcase",
+        "--target",
+        str(two_slides_md),
+        "--output",
+        str(rep_two),
+        "--strict",
+    )
+    assert rc_two.returncode == 0
+    two_data = json.loads(rep_two.read_text(encoding="utf-8"))
+    assert two_data["fail_count"] == 0 and two_data["warn_count"] == 1
+    warn_iss = two_data["issues"][0]
+    assert warn_iss["rule"] == "excessive_number_density"
+    assert warn_iss["severity"] == "WARN"
+    assert warn_iss["line"] == 6
+    assert "Slide 2" in warn_iss["message"]
+
+    # 3. Same `max_numbers_per_slide` + new text checks inside binary OOXML `.pptx`
+    crowded_pptx = build_test_pptx(
+        tmp_path / "crowded.pptx",
+        [
+            {
+                "title": "一、过载正片标题",
+                "body": ["指标 1、2、3、4、5、6、7 且跨度 1,350 km，约 12 ms 左右，四舍五入达 2% 目标"],
+            }
+        ],
+    )
+    rep_cp = tmp_path / "rep_crowded_pptx.json"
+    rc_cp = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "ppt_zh",
+        "--preset",
+        "engineering-project-showcase",
+        "--target",
+        str(crowded_pptx),
+        "--output",
+        str(rep_cp),
+        "--strict",
+    )
+    assert rc_cp.returncode == 1
+    cp_rules = {i["rule"] for i in json.loads(rep_cp.read_text(encoding="utf-8"))["issues"]}
+    assert {
+        "excessive_number_density",
+        "chinese_four_digit_thousands_comma",
+        "synonymous_reduplication",
+        "post_hoc_gate_rounding",
+    } <= cp_rules
+
+
+def test_showcase_long_parenthetical_backtick_metrics_and_zeroconf_autoload(tmp_path: Path) -> None:
+    # 1. `showcase_zh` enforces `max_parenthetical_chars: 36` (WARN) and `_PURE_METRIC_SPAN_RE` unmasks backticked
+    #    Chinese intervals (`至`/`到`/`～`) and `p = ...` spans while keeping real code (`xargs -0`, `p = 0`) masked.
+    sc_doc = tmp_path / "showcase_check.md"
+    sc_doc.write_text(
+        "请求网关在三档并发下保持稳定（此处括号塞入超过三十六个汉字的冗长背景配置描述，包含套接字缓冲区尺寸、网卡队列绑核映射、预热轮次丢弃规则与连接池空闲回收阈值等本应移入实验设置专节的细节）。\n"
+        "温度距平介于 `-1.20 至 -2.40 K`、`-1.50 到 -3.00 K` 及 `-0.80 ～ -1.90 K`，Bootstrap 重抽样显示 `p = 0.0005`。\n",
+        encoding="utf-8",
+    )
+    rep_sc = tmp_path / "rep_sc_check.json"
+    rc_sc = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--target",
+        str(sc_doc),
+        "--output",
+        str(rep_sc),
+        "--strict",
+    )
+    assert rc_sc.returncode == 1
+    sc_payload = json.loads(rep_sc.read_text(encoding="utf-8"))
+    assert sc_payload["preset"] == "engineering-project-showcase"
+    sc_rules = [i["rule"] for i in sc_payload["issues"]]
+    assert sc_rules.count("long_parenthetical") == 1
+    assert sc_rules.count("ascending_negative_interval") == 3
+    assert sc_rules.count("resampling_floor_pvalue") == 1
+
+    # Verify code-like inline spans (`p = 0`, `-0`, `xargs -0`) and Fisher exact `` `P = 0.0004` `` produce 0 false positives
+    code_clean = tmp_path / "code_clean.md"
+    code_clean.write_text(
+        "初始化游标 `p = 0` 并通过 `xargs -0`（参数 `-0`）传递路径；稀有故障列联表经双侧 Fisher 精确检验得 `P = 0.0004`。\n",
+        encoding="utf-8",
+    )
+    rep_cc = tmp_path / "rep_cc.json"
+    rc_cc = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--target",
+        str(code_clean),
+        "--output",
+        str(rep_cc),
+        "--strict",
+    )
+    assert rc_cc.returncode == 0, rep_cc.read_text(encoding="utf-8")
+    cc_data = json.loads(rep_cc.read_text(encoding="utf-8"))
+    assert cc_data["fail_count"] == 0 and cc_data["warn_count"] == 0
+
+    # 2. Cold-start workspace with ONLY `.research-collab/terminology_ledger.json` (no `profile.yaml`, no `--preset`,
+    #    no `--terminology`): `--scope auto` auto-loads `terminology_ledger.json` and auto-selects preset by `--profile`!
+    cold_ws = tmp_path / "cold_ws"
+    (cold_ws / ".research-collab").mkdir(parents=True)
+    (cold_ws / ".research-collab" / "terminology_ledger.json").write_text(
+        json.dumps({"protected_terms": ["物理脉络涡度通量", "流式赋能网关"]}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    ms_doc = cold_ws / "chapter.md"
+    ms_doc.write_text("夏季物理脉络涡度通量沿锋区向东输送。\n", encoding="utf-8")
+    rep_ms_auto = tmp_path / "rep_ms_auto.json"
+    rc_ms_auto = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--scope",
+        "auto",
+        "--target",
+        str(ms_doc),
+        "--output",
+        str(rep_ms_auto),
+        "--strict",
+    )
+    assert rc_ms_auto.returncode == 0, rep_ms_auto.read_text(encoding="utf-8")
+    ms_auto_data = json.loads(rep_ms_auto.read_text(encoding="utf-8"))
+    assert ms_auto_data["scope"] == "project"
+    assert ms_auto_data["preset"] == "stem-research-and-thesis"
+    assert ms_auto_data["fail_count"] == 0 and ms_auto_data["warn_count"] == 0
+
+    # In `--scope pack` (pure starter pack without workspace ledger), `物理脉络` inside `物理脉络涡度通量` IS caught!
+    rep_ms_pack = tmp_path / "rep_ms_pack.json"
+    rc_ms_pack = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--scope",
+        "pack",
+        "--target",
+        str(ms_doc),
+        "--output",
+        str(rep_ms_pack),
+        "--strict",
+    )
+    assert rc_ms_pack.returncode == 1
+    ms_pack_data = json.loads(rep_ms_pack.read_text(encoding="utf-8"))
+    assert ms_pack_data["preset"] == "stem-research-and-thesis"
+    assert [i["snippet"] for i in ms_pack_data["issues"]] == ["物理脉络"]
