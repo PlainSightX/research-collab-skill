@@ -1,5 +1,7 @@
 # research-collab-skill (`v0.2`)
 
+**English** | [简体中文](./README_ZH.md)
+
 An **anti-ossification** human-AI delivery-alignment skill and multi-platform plugin for **Antigravity**, **Claude Code**, **Codex CLI**, and **Cursor**.
 
 AI assistants routinely degrade during **final deliverable freeze**—not from random phrasing quirks, but from **five structural misalignments** between an AI co-worker's sunk-cost perspective and a human reviewer's or interviewer's cold-eye sovereignty across both **academic research/theses** and **hardcore systems engineering showcases**:
@@ -14,11 +16,48 @@ AI assistants routinely degrade during **final deliverable freeze**—not from r
 
 ---
 
+## Before → Deterministic Audit → After
+
+### 1. Raw AI Sunk-Cost Draft (`Before`)
+
+```markdown
+在 `Stage2_canary_v3` 压测中，表 1 与 `bench_driver.py` 脚本表明：我们全球首创的无锁批量队列闭环赋能了存储网关，写入尾延迟下降 -68.412%（单轮最快 3.1045 ms，错误率 -0.00%），实现 8.5× 颠覆性提速，同时小键命中率仅下降 2.80%（94.20% → 91.40%，四舍五入达 3% 容忍线并通过验收）！
+```
+
+### 2. Stdlib Deterministic Gate (`manuscript_audit.py --profile showcase_zh --strict`)
+
+```text
+[FAIL] workshop_jargon_leak                   'Stage2_canary_v3' (internal canary token leaked)
+[WARN] carrier_or_script_as_subject           '表 1 与 `bench_driver.py` 脚本表明' (hijacks subject slot)
+[FAIL] pseudo_certainty_overclaim             '全球首创', '颠覆性' (unverified exclusivity hype)
+[FAIL] banned_domain_calque                   '闭环赋能' (corporate buzzword)
+[FAIL] double_negative_direction              '下降 -68.412%' (double negation after downward verb)
+[WARN] spurious_subgrid_precision             '-68.412%', '3.1045 ms' (exceeds multi-load run variance)
+[FAIL] negative_zero                          '-0.00%' (signed negative zero)
+[WARN] chinese_prose_unary_nx                 '8.5×' (unanchored multiplier without explicit baseline)
+[FAIL] percent_vs_percentage_point_confusion  '下降 2.80%' (94.20% -> 91.40% is 2.80 pp, relative drop 2.97%)
+[FAIL] post_hoc_gate_rounding                 '四舍五入达' (post-hoc rounding to pass a frozen gate)
+```
+
+### 3. Aligned Deliverable (`After` — `FAIL=0, WARN=0` + `Q1–Q5` Passed)
+
+```markdown
+标准操作系统页缓存配合固定周期刷盘（零改造强基线）可摊薄磁盘吞吐开销，但无法在断电边界提供单请求持久化确认。逐请求互斥锁排队与独立 `fdatasync` 调用在 16–64 路并发写入时耗尽提交槽位，构成网关 P99 尾延迟的主导瓶颈（表 1）。
+
+按 Amdahl 定律逐级拆解：相对逐请求同步刷盘公平基线（P99 为 26.4–28.1 ms），双缓冲组提交平摊磁盘 I/O 贡献 `4.60×`（降至 5.8–6.1 ms），无锁环形槽位交接进一步消除唤醒锁竞争，相对组提交基线的边际提速为 `1.85×`（降至 3.1–3.3 ms）。在单路稀疏写入下，0.5 ms 凑批窗口使中位延迟反升 0.4 ms，故保留直通旁路；同期评估的自适应淘汰策略因小键命中率下降 2.8 个百分点（94.2% → 91.4%），超出预设 2.0 个百分点冻结质量门限而未予合入。
+```
+
+*(See [`evals/blind_replay/REPLAY-02.json`](./evals/blind_replay/REPLAY-02.json) for the homologous academic manuscript replay covering coarse-grid single-km pseudo-precision, incomplete 2D spatial units, descending negative intervals, resampling discrete $p$-value floors, SAMPL $N < 100$ decimal percentages, and cross-chapter conclusion spoilers.)*
+
+---
+
 ## Repository Architecture (Zero Runtime Dependencies, Python `>= 3.10` Stdlib)
 
 ```text
 research-collab-skill/
+├── .github/workflows/ci.yml            # Fast stdlib CI (pytest + check_public_tree.py)
 ├── plugin.json                         # Agent Plugins 1.0.0 manifest (+ .claude-plugin/ & .cursor-plugin/)
+├── README.md / README_ZH.md            # Bilingual documentation & Before -> Audit -> After showcase
 ├── skills/research-collab/
 │   ├── SKILL.md                        # <220-line protocol core (U1-U5 laws + 4-stage elasticity)
 │   ├── manifest.yaml                   # Multi-axis routing (domain x deliverable x scope x stage)
@@ -90,7 +129,7 @@ python3 skills/research-collab/scripts/manuscript_audit.py \
 
 ### Supported `--profile` Carriers & `--scope` Levels
 - **Scopes**: `auto` (default), `global` (100% universal math/typo/physical invariants only), `pack` (Pack A / Pack B terminology & carrier structure), `project` / `<subscope>` (workspace `.research-collab/profile.yaml` overrides).
-- **Carriers**: `manuscript_zh`, `si_zh`, `manuscript_en_tex`, `showcase_zh`, `resume_brief`, `plot_py` (two-pass pure-AST dynamic `f-string` inspection), and `ppt_zh` (pure-stdlib OOXML `.pptx` inspection including `<a:srcRect>`-calibrated bitmap aspect-ratio validation).
+- **Carriers**: `manuscript_zh`, `si_zh`, `manuscript_en_tex`, `showcase_zh`, `resume_brief`, `plot_py` (two-pass pure-AST dynamic `f-string` & single-axis grid inspection), and `ppt_zh` (pure-stdlib OOXML `.pptx` inspection including per-sentence number-density checks and `<a:srcRect>`-calibrated bitmap aspect-ratio validation).
 
 ---
 

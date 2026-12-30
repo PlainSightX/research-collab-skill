@@ -2169,3 +2169,577 @@ def test_nested_long_parenthetical_compound_backticks_symlink_subscope_and_prese
         ("service_ws/services/gateway/review.md", "banned_domain_calque", "万能网关"),
         ("service_ws/resume/bullets.md", "resume_scattered_bold", "- 负责 **网关** 与 **存储** 改造。"),
     }
+
+
+def test_plot_py_single_axis_grid_objects_and_dual_axis_rejection(tmp_path: Path) -> None:
+    clean_py = tmp_path / "single_axis_clean.py"
+    clean_py.write_text(
+        "class SectionPlotter:\n"
+        "    def __init__(self, ax):\n"
+        "        self.yax = ax.yaxis\n"
+        "    def style(self, ax1, ax2, ax3d):\n"
+        "        ax1.yaxis.grid(True, linestyle='--', alpha=0.3)\n"
+        "        ax1.xaxis.grid(True, linewidth=0.4)\n"
+        "        ax3d.zaxis.grid()\n"
+        "        ax2.get_yaxis().grid(True)\n"
+        "        y_alias = ax2.yaxis\n"
+        "        y_alias.grid(True, alpha=0.25)\n"
+        "        self.yax.grid(True)\n"
+        "        for yax in (ax1.yaxis, ax2.yaxis):\n"
+        "            yax.grid(True, lw=0.5)\n"
+        "        ax1.grid(True, 'major', 'y')\n"
+        "        ax2.grid(False)\n",
+        encoding="utf-8",
+    )
+    rep_clean = tmp_path / "rep_grid_clean.json"
+    rc_clean = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "plot_py",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(clean_py),
+        "--output",
+        str(rep_clean),
+        "--strict",
+    )
+    assert rc_clean.returncode == 0, rep_clean.read_text(encoding="utf-8")
+    clean_data = json.loads(rep_clean.read_text(encoding="utf-8"))
+    assert clean_data["fail_count"] == 0 and clean_data["warn_count"] == 0
+
+    bad_py = tmp_path / "dual_axis_bad.py"
+    bad_py.write_text(
+        "def bad_grids(ax):\n"
+        "    ax.grid(True)\n"
+        "    ax.grid(True, axis='both')\n"
+        "    for axis_obj in (ax.xaxis, ax.yaxis):\n"
+        "        axis_obj.grid(True)\n"
+        "    yax = ax.yaxis\n"
+        "    yax = ax\n"
+        "    yax.grid(True)\n",
+        encoding="utf-8",
+    )
+    rep_bad = tmp_path / "rep_grid_bad.json"
+    rc_bad = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "plot_py",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(bad_py),
+        "--output",
+        str(rep_bad),
+        "--strict",
+    )
+    assert rc_bad.returncode == 1
+    bad_issues = json.loads(rep_bad.read_text(encoding="utf-8"))["issues"]
+    assert {i["line"] for i in bad_issues if i["rule"] == "grid_missing_explicit_axis"} == {2, 3, 5, 8}
+
+
+def test_citations_acronyms_unicode_diacritics_and_inline_math_parentheticals(tmp_path: Path) -> None:
+    # Include NFD decomposed 'Volonte\u0301' in references vs NFC 'Volont\u00e9' in body,
+    # curly apostrophe O’Gorman vs straight O'Gorman, inline formula `(|W_n(s)|^2/s; Liu et al., 2007)`,
+    # >180-char multi-citation parenthetical, multi-year `Chen and Li, 2015, 2016`,
+    # dataset acronyms `MNIST (1998)`, `ImageNet (2009)`, `MODIS (2000–2023)`, `（TRMM，1998–2015 年）`,
+    # institutional author `IPCC (2021)`, attached `[7]` ref, and `1999–2049 (2020)` page-range disambiguation.
+    clean_doc = tmp_path / "cite_unicode_clean.md"
+    long_cite_paren = (
+        "（Petterssen & Smebye, 1971; Müller & Schär, 2020; Peña et al., 2021; "
+        "Volont\u00e9 et al., 2022; Ångström, 1929; O’Gorman, 2010; Chen & Li, 2015, 2016; "
+        "Bäumer et al., 2023; Räisänen, 1995）"
+    )
+    assert 180 < len(long_cite_paren) <= 183
+    clean_doc.write_text(
+        "# 2 资料与方法\n\n"
+        "基准校验涵盖公开数据集 MNIST (1998)、CIFAR-10 (2009)、ImageNet (2009) 与 PyTorch (2019) 实现，"
+        "卫星辐射观测采用长序列（MODIS，2000–2023 年）与 NCEP-R2 (1979–2023)，评估规范遵循 IPCC (2021) 报告、"
+        "全球再分析产品 DEMO[12] 及耦合模式基准$^{[13]}$。"
+        "功率谱按尺度因子归一化（即 $|W_n(s)|^2/s$；Liu et al., 2007）。"
+        f"参见{long_cite_paren}。\n\n"
+        "## 参考文献\n\n"
+        "1. Petterssen, S., and S. J. Smebye, 1971: Extratropical cyclone development. Quart. J. Roy. Meteor. Soc., 97, 457-482.\n"
+        "2. Müller, P., and C. Schär, 2020: High-resolution convection diagnostics. J. Atmos. Sci., 77, 100-120.\n"
+        "3. Peña, M., A. García, and L. Gómez, 2021: Ensemble predictability skill. Mon. Wea. Rev., 149, 501-518.\n"
+        "4. Volonte\u0301, A., et al., 2022: Mesoscale slantwise instability. Quart. J. Roy. Meteor. Soc., 148, 800-822.\n"
+        "5. Ångström, A., 1929: On the atmospheric transmission of sun radiation. Geogr. Ann., 11, 156-166.\n"
+        "6. O'Gorman, P. A., 2010: Understanding the varied response of the extratropical storm tracks. J. Climate, 23, 515-528.\n"
+        "7. Chen, Y., and H. Li, 2015: Precursor wave trains. J. Climate, 28, 110-125.\n"
+        "8. Chen, Y., and H. Li, 2016: Concurrent moisture transport modes. J. Climate, 29, 410-428.\n"
+        "9. Bäumer, D., et al., 2023: Midlatitude frontal energetics. Tellus, 75, 1-16.\n"
+        "10. Räisänen, J., 1995: Factors affecting synoptic vertical motion. Tellus, 47, 321-338.\n"
+        "11. Liu, Y., X. S. Liang, and R. H. Weisberg, 2007: Rectification of the bias in the wavelet power spectrum. J. Atmos. Oceanic Technol., 24, 2093-2102.\n"
+        "12. Bell, B., et al. Global atmospheric reanalysis dataset. Quart. J. Roy. Meteor. Soc. 146, 1999–2049 (2020).\n"
+        "13. Neale, R. B., et al. Atmospheric general circulation model formulation. Tech. Note (2013).\n"
+        "14. IPCC, 2021: Climate Change 2021: The Physical Science Basis. Cambridge University Press.\n",
+        encoding="utf-8",
+    )
+    rep_clean = tmp_path / "rep_cite_clean.json"
+    rc_clean = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(clean_doc),
+        "--output",
+        str(rep_clean),
+        "--strict",
+    )
+    assert rc_clean.returncode == 0, rep_clean.read_text(encoding="utf-8")
+    clean_payload = json.loads(rep_clean.read_text(encoding="utf-8"))
+    assert clean_payload["fail_count"] == 0 and clean_payload["warn_count"] == 0, clean_payload["issues"]
+
+    # Missing accented author must report full accented surname 'Volonté (2022)', never truncated 'Volont (2022)'
+    miss_doc = tmp_path / "cite_unicode_miss.md"
+    miss_doc.write_text(
+        "# 结果\n\n中尺度倾斜对流诊断与 Volonté et al. (2022) 一致。\n\n"
+        "## 参考文献\n\n- IPCC, 2021: Climate Change 2021.\n",
+        encoding="utf-8",
+    )
+    rep_miss = tmp_path / "rep_cite_miss.json"
+    rc_miss = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(miss_doc),
+        "--output",
+        str(rep_miss),
+        "--strict",
+    )
+    assert rc_miss.returncode == 1
+    miss_snips = {(i["rule"], i["snippet"]) for i in json.loads(rep_miss.read_text(encoding="utf-8"))["issues"]}
+    assert miss_snips == {
+        ("citation_missing_in_references", "Volonté (2022)"),
+        ("uncited_reference_entry", "IPCC (2021)"),
+    }
+
+
+def test_ppt_zh_per_sentence_number_density_and_internal_slide_navigation(tmp_path: Path) -> None:
+    # 1. Realistic multi-bullet slide packing 20+ numbers across 5 bullets (each sentence <= 6 numbers)
+    #    + internal roadmap `（P04–P08）` + speaker notes `P06 对比...；补充正文 P09–P10` -> 0 FAIL, 0 WARN
+    deck_pptx = build_test_pptx(
+        tmp_path / "realistic_deck.pptx",
+        [
+            {
+                "title": "一、研究导览与多尺度观测设置",
+                "body": [
+                    "汇报主线：先评估四类负载区间（P04–P08），再拆解端到端尾延迟与吞吐边界（P09–P13）。",
+                    "观测窗口覆盖 1979–2023 年（共 45 年），核心采样时段取 6/15–7/15（连续 31 天）。",
+                    "垂直剖面包含 925 hPa、850 hPa、500 hPa 与 200 hPa 四层标准等压面。",
+                    "高频分量（<10 d）单点方差占 62%–68%，低频分量（10–30 d）区域相关跨度约 1250 km × 190 km。",
+                    "独立浮标子集（N = 32）事件发生率由 47% 升至 62%（增加 15 个百分点，p < 0.01）。",
+                ],
+                "notes": "P06“相对全季均值 1.9 倍”与 P08“红噪声包络检验”零假设不同；本附页补充正文 P09–P10 未展开的剖面。",
+            }
+        ],
+    )
+    rep_pptx = tmp_path / "rep_real_pptx.json"
+    rc_pptx = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "ppt_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(deck_pptx),
+        "--output",
+        str(rep_pptx),
+        "--strict",
+    )
+    assert rc_pptx.returncode == 0, rep_pptx.read_text(encoding="utf-8")
+    pptx_data = json.loads(rep_pptx.read_text(encoding="utf-8"))
+    assert pptx_data["fail_count"] == 0 and pptx_data["warn_count"] == 0
+
+    # 2. Oral callout '请大家看 P09 幻灯片' in `ppt_zh` emits advisory WARN (exit 0 under --strict), not hard FAIL
+    callout_md = tmp_path / "callout_slide.md"
+    callout_md.write_text(
+        "# 二、机制过渡页\n"
+        "- 高层干动力触发相位与低层反馈分工明确\n"
+        "备注：请大家看 P09 幻灯片对比两个子集的空间相关。\n",
+        encoding="utf-8",
+    )
+    rep_co = tmp_path / "rep_co.json"
+    rc_co = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "ppt_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(callout_md),
+        "--output",
+        str(rep_co),
+        "--strict",
+    )
+    assert rc_co.returncode == 0
+    co_data = json.loads(rep_co.read_text(encoding="utf-8"))
+    assert co_data["fail_count"] == 0 and co_data["warn_count"] == 1
+    assert co_data["issues"][0]["rule"] == "inline_slide_ref_leak"
+    assert co_data["issues"][0]["severity"] == "WARN"
+
+
+def test_spurious_subgrid_precision_two_digit_altitude_exemption_and_boundaries(tmp_path: Path) -> None:
+    # 1. Two-digit altitudes/depths ('约 12 km', '85 km'), nominal grid resolutions ('0.5°（约 55 km）', '0.25°（~27.8 km）'),
+    #    and temperature degrees ('1.5°C' alongside '125 km') must produce 0 WARN
+    clean_geo = tmp_path / "geo_clean.md"
+    clean_geo.write_text(
+        "采用 0.5°（约 55 km）与 0.25°（~27.8 km）再分析网格；位于约 12 km 高空的 200 hPa 急流横跨陆架（水深 85 km 处除外），"
+        "区域跨度约 1250 km × 190 km。\n"
+        "当表层海温增暖 1.5°C 时，锋面核心带向东偏移约 125 km。\n",
+        encoding="utf-8",
+    )
+    rep_gc = tmp_path / "rep_geo_clean.json"
+    rc_gc = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(clean_geo),
+        "--output",
+        str(rep_gc),
+        "--strict",
+    )
+    assert rc_gc.returncode == 0, rep_gc.read_text(encoding="utf-8")
+    gc_data = json.loads(rep_gc.read_text(encoding="utf-8"))
+    assert gc_data["fail_count"] == 0 and gc_data["warn_count"] == 0
+
+    # 2. >=100 km non-zero units digits ('487 km', '1250 km × 186 km', '128.4 km') and unapproximated '34.7 km' on 0.5° grid -> WARN
+    bad_geo = tmp_path / "geo_bad.md"
+    bad_geo.write_text(
+        "基于 0.5° 再分析资料，高相关雨带东西延伸 487 km。\n"
+        "基于 0.25° 再分析资料，低氧核覆盖 1250 km × 186 km 海域。\n"
+        "基于 0.5° 再分析资料，锋区有效宽度为 34.7 km。\n",
+        encoding="utf-8",
+    )
+    rep_gb = tmp_path / "rep_geo_bad.json"
+    rc_gb = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(bad_geo),
+        "--output",
+        str(rep_gb),
+        "--strict",
+    )
+    assert rc_gb.returncode == 0
+    gb_issues = json.loads(rep_gb.read_text(encoding="utf-8"))["issues"]
+    assert [(i["line"], i["rule"], i["snippet"]) for i in gb_issues] == [
+        (1, "spurious_subgrid_precision", "487 km"),
+        (2, "spurious_subgrid_precision", "1250 km × 186 km"),
+        (3, "spurious_subgrid_precision", "34.7 km"),
+    ]
+
+
+def test_bilingual_manuscript_zh_english_abstract_sentence_splitting_and_display_math(tmp_path: Path) -> None:
+    bilingual_clean = tmp_path / "bilingual_clean.md"
+    en_abstract = (
+        "Greenhouse warming weakens summer synoptic eddies across midlatitude storm tracks, yet its net impact on "
+        "10–30 d quasi-biweekly variability remains uncertain (Smith et al., 2020). Using 45-yr reanalysis fields "
+        "(e.g., 0.5° horizontal grids, Fig. 1a) and 11 coupled models, we decompose moist baroclinic energetics across "
+        "925–200 hPa. Upper-level dry eddy damping weakens by 14% per kelvin of warming, whereas slow condensational "
+        "heating efficiency increases by 1.45× relative to historical baselines (i.e., p < 0.01). Surface temperature "
+        "rises by 2.5 K. Consequently, upward isotherm shift buffers total quasi-biweekly energy against dry stabilization."
+    )
+    assert len(en_abstract) > 550
+    bilingual_clean.write_text(
+        "# 增暖背景下湿斜压能量维持机制\n\n"
+        "## Abstract\n\n"
+        f"{en_abstract}\n\n"
+        "## 2 方法\n\n"
+        "三维线性准地转反演方程写为：\n\n"
+        "$$\n"
+        r"\left[\frac{1}{f_0}\nabla_h^2 + f_0\frac{\partial}{\partial p}\left(\frac{1}{\sigma}\frac{\partial}{\partial p}\right)\right]\chi"
+        r" = -\frac{R}{p}\nabla_h^2 Q_{\mathrm{diab}} + \mathcal{F}_{\mathrm{dry}}" + "\n"
+        "$$\n\n"
+        "## 3 结果\n\n"
+        "随着等温面整体上移，中高层慢变潜热释放维持了准双周扰动总能量（Smith et al., 2020）。\n\n"
+        "## 参考文献\n\n"
+        "- Smith, J., A. Lee, and B. Chen, 2020: Midlatitude moist baroclinic energetics. J. Climate, 33, 100-118.\n",
+        encoding="utf-8",
+    )
+    rep_bi = tmp_path / "rep_bi_clean.json"
+    rc_bi = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(bilingual_clean),
+        "--output",
+        str(rep_bi),
+        "--strict",
+    )
+    assert rc_bi.returncode == 0, rep_bi.read_text(encoding="utf-8")
+    bi_data = json.loads(rep_bi.read_text(encoding="utf-8"))
+    assert bi_data["fail_count"] == 0 and bi_data["warn_count"] == 0, bi_data["issues"]
+    # English sentences (0 Hanzi) must not dilute Chinese `sentence_count`
+    assert bi_data["metrics"][0]["sentence_count"] == 2
+
+    # Genuinely run-on single English sentence (>65 words) and math invariant inside `$$...$$` MUST still be caught
+    runon_en = " ".join(["word"] * 72) + "."
+    bilingual_bad = tmp_path / "bilingual_bad.md"
+    bilingual_bad.write_text(
+        f"## Abstract\n\n{runon_en}\n\n$$\n\\Delta T \\in [-1.20 \\text{{ to }} -2.40]\\ \\mathrm{{K}}\n$$\n",
+        encoding="utf-8",
+    )
+    rep_bb = tmp_path / "rep_bi_bad.json"
+    rc_bb = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(bilingual_bad),
+        "--output",
+        str(rep_bb),
+        "--strict",
+    )
+    assert rc_bb.returncode == 1
+    bb_rules = {i["rule"] for i in json.loads(rep_bb.read_text(encoding="utf-8"))["issues"]}
+    assert bb_rules == {"overlong_sentence", "ascending_negative_interval"}
+
+
+def test_bilingual_readmes_showcase_parity_and_github_ci_workflow(tmp_path: Path) -> None:
+    readme_en = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    readme_zh = (REPO_ROOT / "README_ZH.md").read_text(encoding="utf-8")
+    ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    assert "[简体中文](./README_ZH.md)" in readme_en
+    assert "[English](./README.md)" in readme_zh
+    assert "pytest" in ci_yml and "python tools/check_public_tree.py" in ci_yml
+
+    # Extract and deterministically verify the `Before` and `After` showcase blocks embedded in README_ZH.md
+    import re as _re
+
+    md_blocks = _re.findall(r"```markdown\n(.*?)\n```", readme_zh, flags=_re.DOTALL)
+    en_md_blocks = _re.findall(r"```markdown\n(.*?)\n```", readme_en, flags=_re.DOTALL)
+    assert len(md_blocks) == 2
+    assert en_md_blocks == md_blocks
+    before_block, after_block = md_blocks
+
+    before_md = tmp_path / "readme_before.md"
+    after_md = tmp_path / "readme_after.md"
+    before_md.write_text(before_block + "\n", encoding="utf-8")
+    after_md.write_text(after_block + "\n", encoding="utf-8")
+
+    rep_b = tmp_path / "rep_readme_b.json"
+    rc_b = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--scope",
+        "pack",
+        "--target",
+        str(before_md),
+        "--output",
+        str(rep_b),
+        "--strict",
+    )
+    assert rc_b.returncode == 1
+    b_rules = {i["rule"] for i in json.loads(rep_b.read_text(encoding="utf-8"))["issues"]}
+    assert b_rules == {
+        "workshop_jargon_leak",
+        "carrier_or_script_as_subject",
+        "pseudo_certainty_overclaim",
+        "banned_domain_calque",
+        "double_negative_direction",
+        "spurious_subgrid_precision",
+        "negative_zero",
+        "chinese_prose_unary_nx",
+        "percent_vs_percentage_point_confusion",
+        "post_hoc_gate_rounding",
+    }
+
+    rep_a = tmp_path / "rep_readme_a.json"
+    rc_a = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--scope",
+        "pack",
+        "--target",
+        str(after_md),
+        "--output",
+        str(rep_a),
+        "--strict",
+    )
+    assert rc_a.returncode == 0, rep_a.read_text(encoding="utf-8")
+    a_data = json.loads(rep_a.read_text(encoding="utf-8"))
+    assert a_data["fail_count"] == 0 and a_data["warn_count"] == 0
+
+
+def test_hierarchical_sections_noble_citations_math_rhythm_and_star_legends(tmp_path: Path) -> None:
+    many_cites = (
+        "（Hoskins 1975; Petterssen and Smebye 1971; von Storch and Zwiers, 1999; "
+        "de Boyer Montégut et al., 2004; van Oldenborgh et al., 2021; Le Quéré et al., 2018; "
+        "Smith, & Lee, 2020; VandenBerg, 2017; d'Alembert, 1950; 张三、李四和王五，2021）"
+    )
+    doc = tmp_path / "hier_noble_clean.md"
+    doc.write_text(
+        "# 海洋—大气耦合能量收支与多尺度响应\n\n"
+        "## Abstract\n\n"
+        "We evaluate Scenario A. Across all 18 coupled simulations, warming weakens midlatitude eddy damping "
+        "over the U.S. However, moisture transport buffers subseasonal energy. `1pctCO2` experiments isolate "
+        "radiative forcing from sea-surface warming.\n\n"
+        "## 1. 引言\n\n"
+        f"中纬度海气相互作用与斜压能量转换决定了次季节环流持续性{many_cites}。"
+        "Liu, Liang, and Weisberg (2007) 与张三、李四和王五 (2021) 改进了谱能量偏差订正，"
+        "在强 La Niña (2020) 事件（June 2020）期间依然稳健。"
+        "地面激光雷达位于 32.5°N、118.5°E 站点，锋面倾角约 7.5°，探测到冷舌水平延伸 145 km。\n\n"
+        "## 2. 结果\n\n"
+        "自由对流层水平干能量转换（$C_{\\mathrm{dry,horiz}} = -2.21\\ \\mathrm{m}^2\\ \\mathrm{s}^{-2}\\ \\mathrm{d}^{-1}$）"
+        "与高空谱比值 $\\Delta\\mathrm{KE}_{\\mathrm{rat}}$ 协同演变（显著性星号定义：$^{*}P<0.05$，$^{**}P<0.01$，$^{***}P\\le 0.001$）。\n\n"
+        "## 3. 在线方法\n\n"
+        "### 数值离散、区域定义与岩石圈下边界\n\n"
+        "采用 0.5° 再分析网格，下边界参考岩石圈底界深度 115 km。\n\n"
+        "| 诊断分区名称 | 空间范围与物理边界定义说明 |\n"
+        "|---|---|\n"
+        "| 副热带急流核心区 | 北纬三十四度至四十一度之间高空西风最大轴线带，剔除高原地形以下无效格点。 |\n\n"
+        "## 图注（Figure Legends）\n\n"
+        "- **图 1 | 区域能量收支分解。** 实线示集合中位数。\n\n"
+        "## 参考文献（References）\n\n"
+        "### 正文参考文献（Main Text References, 1–7）\n\n"
+        "1. Hoskins, B. J. The geostrophic momentum approximation. *J. Atmos. Sci.* **32**, 233–242 (1975).\n"
+        "2. Petterssen, S. & Smebye, S. J. On the development of extratropical cyclones. *Q. J. R. Meteorol. Soc.* **97**, 457–482 (1971).\n"
+        "3. von Storch, H. & Zwiers, F. W. *Statistical Analysis in Climate Research* **1**, 1–484 (1999).\n"
+        "4. de Boyer Montégut, C., Madec, G., Fischer, A. S., Lazar, A. & Iudicone, D. Mixed layer depth over the global ocean. *J. Geophys. Res.* **109**, C12003 (2004).\n"
+        "5. van Oldenborgh, G. J. et al. Pathways and pitfalls in extreme event attribution. *Clim. Change* **166**, 13 (2021).\n"
+        "6. Le Quéré, C. et al. Global Carbon Budget 2018. *Earth Syst. Sci. Data* **10**, 2141–2194 (2018).\n"
+        "7. Smith, J. & Lee, A. Coupled boundary-layer response. *J. Clim.* **33**, 100–118 (2020).\n\n"
+        "### 在线方法补充参考文献（Online Methods References, 8–11）\n\n"
+        "8. VandenBerg, M. Spectral filtering benchmarks. *Tellus* **69**, 1–14 (2017).\n"
+        "9. d'Alembert, J. Hydrodynamic equilibrium notes. *Ann. Phys.* **12**, 10–28 (1950).\n"
+        "10. Liu, Y., Liang, X. S. & Weisberg, R. H. Rectification of the bias in the wavelet power spectrum. *J. Atmos. Ocean. Technol.* **24**, 2093–2102 (2007).\n"
+        "11. 张三, 李四, 王五, 2021: 多尺度海气能量收支诊断方法. 大气科学, **45**, 100–115.\n",
+        encoding="utf-8",
+    )
+    rep = tmp_path / "rep_hier_noble.json"
+    rc = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(doc),
+        "--output",
+        str(rep),
+        "--strict",
+    )
+    assert rc.returncode == 0, rep.read_text(encoding="utf-8")
+    data = json.loads(rep.read_text(encoding="utf-8"))
+    assert data["fail_count"] == 0 and data["warn_count"] == 0, data["issues"]
+
+    # Verify missing noble-particle or 3-author citation still fails accurately on the FIRST author's full surname
+    miss_noble = tmp_path / "miss_noble.md"
+    miss_noble.write_text(
+        "## 结果\n\n归因框架遵循 van Oldenborgh et al. (2021) 与 Liu, Liang, and Weisberg (2007)。\n\n"
+        "## 参考文献\n\n### 正文参考文献\n\n1. Hoskins, B. J. Geostrophic momentum. *J. Atmos. Sci.* **32**, 233–242 (1975).\n",
+        encoding="utf-8",
+    )
+    rep_mn = tmp_path / "rep_miss_noble.json"
+    rc_mn = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(miss_noble),
+        "--output",
+        str(rep_mn),
+        "--strict",
+    )
+    assert rc_mn.returncode == 1
+    mn_snips = {(i["rule"], i["snippet"]) for i in json.loads(rep_mn.read_text(encoding="utf-8"))["issues"]}
+    assert mn_snips == {
+        ("citation_missing_in_references", "Liu (2007)"),
+        ("citation_missing_in_references", "van Oldenborgh (2021)"),
+        ("uncited_reference_entry", "Hoskins (1975)"),
+    }
+
+
+def test_plot_py_unbound_minus_fstring_no_false_negative_zero_and_axis_seq_vars(tmp_path: Path) -> None:
+    clean_plot = tmp_path / "unbound_minus_clean.py"
+    clean_plot.write_text(
+        "def annotate_deltas(ax1, ax2, ax3d, qbw_a, qbw_g, b, cut_med):\n"
+        "    ax1.text(0.5, 0.2, f'−{qbw_a - qbw_g:.0f} pp')\n"
+        "    bs = f'−{abs(b):.2f}' if b < 0 else f'+{b:.2f}'\n"
+        "    ax1.text(0.1, 0.3, f'{bs} (p < 0.01)')\n"
+        "    ax2.text(0.4, 0.5, f'-{cut_med}%')\n"
+        "    yaxes = (ax1.yaxis, ax2.yaxis)\n"
+        "    for yax in yaxes:\n"
+        "        yax.grid(True, alpha=0.3)\n"
+        "    for xax in [ax.xaxis for ax in (ax1, ax2)]:\n"
+        "        xax.grid(True, lw=0.4)\n"
+        "    ax3d.w_zaxis.grid(True)\n"
+        "    show_g = False\n"
+        "    ax1.grid(show_g)\n"
+        "    axis_choice = 'y'\n"
+        "    ax2.grid(True, axis=axis_choice)\n",
+        encoding="utf-8",
+    )
+    rep_clean = tmp_path / "rep_unbound_clean.json"
+    rc_clean = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "plot_py",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(clean_plot),
+        "--output",
+        str(rep_clean),
+        "--strict",
+    )
+    assert rc_clean.returncode == 0, rep_clean.read_text(encoding="utf-8")
+    c_payload = json.loads(rep_clean.read_text(encoding="utf-8"))
+    assert c_payload["fail_count"] == 0 and c_payload["warn_count"] == 0
+
+    bad_plot = tmp_path / "bound_zero_and_both_bad.py"
+    bad_plot.write_text(
+        "def bad_annotations(ax, drop_pct, w, h):\n"
+        "    z = 0.0\n"
+        "    ax.text(0, 0, f'-{z:.2f}%')\n"
+        "    ax.text(0, 1, f'延迟下降 -{drop_pct:.1f}%')\n"
+        "    ax.text(0, 2, f'覆盖 {w} × {h} km')\n"
+        "    mode = 'both'\n"
+        "    ax.grid(True, axis=mode)\n",
+        encoding="utf-8",
+    )
+    rep_bad = tmp_path / "rep_bound_bad.json"
+    rc_bad = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "plot_py",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(bad_plot),
+        "--output",
+        str(rep_bad),
+        "--strict",
+    )
+    assert rc_bad.returncode == 1
+    b_rules = {(i["line"], i["rule"]) for i in json.loads(rep_bad.read_text(encoding="utf-8"))["issues"]}
+    assert b_rules == {
+        (3, "negative_zero"),
+        (4, "double_negative_direction"),
+        (5, "incomplete_2d_unit"),
+        (7, "grid_missing_explicit_axis"),
+    }
+
+

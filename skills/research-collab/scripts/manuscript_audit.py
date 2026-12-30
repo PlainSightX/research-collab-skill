@@ -28,6 +28,7 @@ import posixpath
 import re
 import struct
 import sys
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -65,7 +66,18 @@ DEFAULT_PRESET_BY_PROFILE: dict[str, str] = {
 }
 
 SKIP_LEDGER_NAMES = frozenset(
-    {"STATE.md", "LOG.md", "NOTE.md", "RULES.md", "TOOLS.md", "AGENTS.md", "GEMINI.md", "README.md", "SKILL.md"}
+    {
+        "STATE.md",
+        "LOG.md",
+        "NOTE.md",
+        "RULES.md",
+        "TOOLS.md",
+        "AGENTS.md",
+        "GEMINI.md",
+        "README.md",
+        "README_ZH.md",
+        "SKILL.md",
+    }
 )
 SKIP_DIRS = frozenset({".git", ".venv", "__pycache__", ".pytest_cache", "archive", "tests", "evals", ".research-collab"})
 PROT_TOKEN = "〖PROT〗"
@@ -99,9 +111,13 @@ _RESAMPLING_CONTEXT_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
-# Stacked defensive dual p-values inside a single parenthetical
+# Stacked defensive dual p-values inside a single parenthetical (exempting `*p < 0.05, **p < 0.01` legend keys)
 _DOUBLE_P_PAREN_RE = re.compile(
     r"[（(][^（）()\n]{0,160}(?<![A-Za-z0-9_])[pP]\$?\s*[=<≤][^（）()\n]{1,80}(?<![A-Za-z0-9_])[pP]\$?\s*[=<≤][^（）()\n]*[）)]"
+)
+_ANY_P_EQ_RE = re.compile(r"(?<![A-Za-z0-9_])[pP]\$?\s*[=<≤]")
+_STAR_PVAL_TIER_RE = re.compile(
+    r"(?:\^\{\s*(?:\*+|\\ast)\s*\}|\^\*+|\*+|\\ast|[†‡])\s*\$?\s*[pP]\$?\s*[=<≤]"
 )
 
 # Universal Chinese synonymous modifier reduplications (domain-specific meteorology phrases removed in v0.2)
@@ -214,6 +230,10 @@ _EXEMPT_QUANTILES = frozenset({"P5", "P10", "P20", "P25", "P50", "P75", "P80", "
 _SLIDE_REF_RE = re.compile(
     r"(?:\bP0[1-9]\b|(?:看|见|对应|第)\s*(P[0-4]?\d)\b|\b(P[0-4]?\d)\s*(?:页|幻灯片|张幻灯片))"
 )
+# Inside `ppt_zh` itself, cross-slide navigation (`P04–P08`, `P06 对比...`) is normal; only warn on theatrical oral cues (`看 P09 幻灯片`)
+_PPT_SLIDE_CALLOUT_WARN_RE = re.compile(
+    r"(?:(?:请(?:大家|各位)?\s*)?(?:看|翻到)\s*(P[0-4]?\d)\b|\b(P[0-4]?\d)\s*(?:页|幻灯片|张幻灯片))"
+)
 
 # Carrier / statistic / script as sentence-initial grammatical subject
 _CARRIER_SUBJECT_ZH_RE = re.compile(
@@ -229,9 +249,17 @@ _CARRIER_SUBJECT_EN_RE = re.compile(
     r"(?:further\s+|clearly\s+)?(?:shows?|demonstrates?|illustrates?|reveals?|lists?|indicates?|confirms?|proves?)\b"
 )
 
-# Coarse grid / pseudo-precision checks
-_COARSE_GRID_DEG_RE = re.compile(r"\b(?:0\.(?:25|5|50)|[1-9](?:\.\d+)?)\s*°")
-_SUBGRID_KM_RE = re.compile(r"\b\d[\d,]*[1-9]\s*(?:[×x]\s*\d[\d,]*[1-9]\s*)?km\b|\b\d+\.\d+\s*km\b")
+# Coarse grid / pseudo-precision checks (excluding °C/°F temperatures, °N/°S/°E/°W coordinates, and mid-decimal boundaries)
+_COARSE_GRID_DEG_RE = re.compile(r"(?<![\d.])(?:0\.(?:25|5|50)|[1-9](?:\.\d+)?)\s*°(?![\s]*[CFcfNSEWnsew]\b)")
+_ANGLE_DEG_PREFIX_RE = re.compile(r"(?:倾角|倾斜|夹角|角度|相位|相角|旋转|偏角|方位角)[^，。；;\n]{0,6}$")
+_SUBGRID_2D_OR_1D_KM_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])(\d[\d,]*(?:\.\d+)?)\s*(?:km\s*)?(?:[×x]\s*(\d[\d,]*(?:\.\d+)?)\s*)?km\b"
+)
+_APPROX_KM_PREFIX_RE = re.compile(r"(?:约|大约|近|~|～|≈)\s*$")
+_VERTICAL_KM_PREFIX_RE = re.compile(
+    r"(?:高度|高空|水深|深度|厚度|海拔|顶高|底界|层顶|altitude|depth|height|thickness)[^，。；;\n]{0,8}$",
+    flags=re.IGNORECASE,
+)
 _OVERPRECISE_BENCH_RE = re.compile(r"[+-−]?\d+\.\d{3,}\s*%|\b\d+\.\d{4,}\s*ms\b")
 
 # Unary `Nx` / `N×` multiplier in Chinese prose
@@ -313,6 +341,51 @@ _NON_AUTHOR_HEADWORDS = frozenset(
         "iso",
         "ieee",
         "rfc",
+        "la niña",
+        "la nina",
+        "el niño",
+        "el nino",
+        "st. helens",
+        "st helens",
+        "san andreas",
+        "san francisco",
+        "san diego",
+        "santa barbara",
+        "los angeles",
+        "las vegas",
+    }
+)
+_CALENDAR_HEADWORDS = frozenset(
+    {
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "sept",
+        "oct",
+        "nov",
+        "dec",
+        "spring",
+        "summer",
+        "autumn",
+        "fall",
+        "winter",
     }
 )
 _METHOD_EPONYMS = frozenset(
@@ -610,7 +683,12 @@ def discover_project_profile(target: Path, explicit_profile: str = "") -> tuple[
 def _merge_layer_rhythm(dst: dict[str, object], layer_cfg: dict[str, object]) -> None:
     metro = layer_cfg.get("metrology_and_rounding")
     if isinstance(metro, dict):
-        for num_key in ("max_numbers_per_sentence", "max_numbers_per_resume_bullet", "max_numbers_per_slide"):
+        for num_key in (
+            "max_numbers_per_sentence",
+            "max_numbers_per_resume_bullet",
+            "max_numbers_per_slide_sentence",
+            "max_numbers_per_slide",
+        ):
             if num_key in metro:
                 dst[num_key] = metro[num_key]
     rhythm = layer_cfg.get("sentence_rhythm_zh")
@@ -1078,13 +1156,18 @@ def check_universal_invariants(line: str, line_no: int, file_rel: str) -> list[d
         )
 
     for m in _DOUBLE_P_PAREN_RE.finditer(line):
+        p_snip = m.group(0)
+        total_p_in_paren = len(_ANY_P_EQ_RE.findall(p_snip))
+        star_p_in_paren = len(_STAR_PVAL_TIER_RE.findall(p_snip))
+        if star_p_in_paren >= 2 and star_p_in_paren >= total_p_in_paren:
+            continue
         issues.append(
             {
                 "severity": "FAIL",
                 "rule": "stacked_double_pvalue",
                 "file": file_rel,
                 "line": line_no,
-                "snippet": m.group(0),
+                "snippet": p_snip,
                 "message": "Avoid stacking dual defensive p-values in one parenthetical; keep primary test in main text and move secondary check to Methods/SI.",
             }
         )
@@ -1126,6 +1209,101 @@ def _is_valid_zh_author_token(token: str) -> bool:
     return True
 
 
+_LATIN_UPPER = "A-Z\u00c0-\u00d6\u00d8-\u00de" + "".join(
+    chr(_cp) for _cp in (*range(0x0100, 0x0250), *range(0x1E00, 0x1F00)) if chr(_cp).isupper()
+)
+_LATIN_LOWER = "a-z\u00df-\u00f6\u00f8-\u00ff" + "".join(
+    chr(_cp) for _cp in (*range(0x0100, 0x0250), *range(0x1E00, 0x1F00)) if chr(_cp).islower()
+)
+_LATIN_ALPHA = _LATIN_UPPER + _LATIN_LOWER
+_LATIN_WORD_PAT = rf"(?:[dDlL]['’])?[{_LATIN_UPPER}](?:[{_LATIN_ALPHA}'’`-]*[{_LATIN_ALPHA}])"
+_LATIN_TITLE_WORD_PAT = rf"[{_LATIN_UPPER}][{_LATIN_LOWER}][{_LATIN_ALPHA}'’`-]*"
+_SURNAME_PARTICLE_PAT = (
+    r"(?:(?:[vV]an|[vV]on|[dD]e|[dD]el|[dD]ella|[dD]i|[dD]a|[dD]u|[dD]es|[dD]en|[dD]er|"
+    r"[tT]en|[tT]er|[tT]e|[lL]a|[lL]e|[dD]os|[dD]as|[sS]t\.?|[sS]an|[sS]anta)\s+)+"
+)
+_LATIN_SURNAME_PAT = (
+    rf"(?:{_SURNAME_PARTICLE_PAT}{_LATIN_WORD_PAT}(?:\s+{_LATIN_TITLE_WORD_PAT})?|{_LATIN_WORD_PAT})"
+)
+_YEAR_ATOM_PAT = r"(?:18|19|20)\d{2}[a-z]?(?!\s*[-–—~～〜/]\s*\d|\s*年)"
+_EN_COAUTHOR_TAIL_PAT = (
+    rf"(?:"
+    rf"(?:\s*,\s*{_LATIN_SURNAME_PAT}(?![{_LATIN_ALPHA}0-9_]))+\s*,?\s*(?:and|&)\s+{_LATIN_SURNAME_PAT}(?![{_LATIN_ALPHA}0-9_])"
+    rf"|\s*,?\s*(?:and|&)\s+{_LATIN_SURNAME_PAT}(?![{_LATIN_ALPHA}0-9_])"
+    rf"|\s*,?\s*et\s+al\."
+    rf")"
+)
+_MD_INLINE_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)\s]+\)")
+_TEX_SUP_BRACKET_CITE_RE = re.compile(r"\$\s*\^\s*\{\s*\[(\d{1,3}(?:\s*[,，\-–—]\s*\d{1,3})*)\]\s*\}\s*\$")
+_TEX_TEXT_WRAP_RE = re.compile(r"\\(?:text|mathrm|mbox)\{([^{}]*)\}")
+
+
+def _unwrap_tex_prose_for_invariants(text: str) -> str:
+    unwrapped = _TEX_TEXT_WRAP_RE.sub(r" \1 ", text)
+    return re.sub(r"\\[A-Za-z@]+", " ", unwrapped)
+
+
+def _normalize_author_key(raw_author: str) -> str:
+    norm = unicodedata.normalize("NFC", raw_author).replace("’", "'").replace("`", "'").strip()
+    norm = re.sub(r"\s+", " ", norm)
+    return norm if _CJK_RE.search(norm) else norm.lower()
+
+
+_GENEALOGICAL_CAMEL_RE = re.compile(
+    r"^(?:Mc|Mac|De|Del|Della|Di|Du|Da|Dos|Das|La|Le|Lo|Van|Vanden|Vander|Von|Ter|Ten|Fitz|St)[A-Z]"
+)
+
+
+def _is_acronym_or_tech_token(raw_author: str) -> bool:
+    if _CJK_RE.search(raw_author):
+        return False
+    letters = [ch for ch in raw_author if ch.isalpha()]
+    if not letters:
+        return False
+    if all(ch.isupper() for ch in letters):
+        return True
+    # Detect mid-word CamelCase dataset/framework tokens (e.g. ImageNet, ResNet, PyTorch, RoBERTa, SQuAD)
+    # while preserving genealogical surname prefixes (McPhaden, LeCun, DeMaria, VandenBerg, O'Gorman, van Oldenborgh).
+    for idx_c in range(1, len(raw_author)):
+        ch = raw_author[idx_c]
+        prev = raw_author[idx_c - 1]
+        if ch.isupper() and prev not in " '’`-":
+            if not _GENEALOGICAL_CAMEL_RE.match(raw_author):
+                return True
+    return False
+
+
+def _extract_ref_pub_year(s: str) -> str | None:
+    m_colon = re.search(r"[,，.]\s*((?:18|19|20)\d{2}[a-z]?)\s*[:：]", s)
+    if m_colon:
+        return m_colon.group(1)
+    m_paren = re.search(r"[（(]\s*((?:18|19|20)\d{2}[a-z]?)\s*[）)]", s)
+    if m_paren:
+        return m_paren.group(1)
+    m_free = re.search(
+        r"(?<![-–—~～〜/\d])\b((?:18|19|20)\d{2}[a-z]?)\b(?!\s*[-–—~～〜/]\s*\d)",
+        s,
+    )
+    if m_free:
+        return m_free.group(1)
+    m_any = re.search(r"\b((?:18|19|20)\d{2}[a-z]?)\b", s)
+    return m_any.group(1) if m_any else None
+
+
+def _extract_all_parentheticals(text: str) -> list[str]:
+    spans: list[str] = []
+    stack: list[int] = []
+    for idx_ch, ch in enumerate(text):
+        if ch in "（(":
+            stack.append(idx_ch + 1)
+        elif ch in "）)" and stack:
+            start = stack.pop()
+            inner = text[start:idx_ch].strip()
+            if len(inner) >= 4:
+                spans.append(inner)
+    return spans
+
+
 def _expand_bracket_numbers(spec: str) -> set[int]:
     nums: set[int] = set()
     for part in re.split(r"[,，]", spec):
@@ -1145,20 +1323,26 @@ def _expand_bracket_numbers(spec: str) -> set[int]:
 
 
 def check_citations_1to1(body_lines: list[str], ref_lines: list[str], file_rel: str) -> list[dict[str, object]]:
-    """Bidirectional 1:1 citation closure supporting `&`/`and`, Chinese author-year, and `[1]` numbered refs ([BUG-5] fix)."""
+    """Bidirectional 1:1 citation closure supporting Unicode Latin surnames, `&`/`and`, Chinese author-year, and `[1]` refs."""
     if not ref_lines:
         return []
     issues: list[dict[str, object]] = []
-    body_text = "\n".join(sanitize_inline_markdown(l) for l in body_lines)
+    pre_body_lines = [_MD_INLINE_LINK_RE.sub(r"\1", unicodedata.normalize("NFC", l)) for l in body_lines]
+    pre_body_lines = [_TEX_SUP_BRACKET_CITE_RE.sub(r"[\1]", l) for l in pre_body_lines]
+    body_text = "\n".join(sanitize_inline_markdown(l) for l in pre_body_lines)
+    # Strip inline math `$...$` (e.g. `$|W_n(s)|^2/s$`) so nested formula parens/symbols never break citation scanning
+    cite_body = re.sub(r"(?<!\\)\$[^$\n]+?(?<!\\)\$", " 〖MATH〗 ", body_text)
 
-    # Parse reference entries first so eponym disambiguation can consult actual bibliography entries
+    # Parse reference entries first so eponym and acronym disambiguation can consult actual bibliography entries
     ref_entries: list[dict[str, object]] = []
     ref_ay_set: set[tuple[str, str]] = set()
     ref_num_set: set[int] = set()
+    author_display_map: dict[str, str] = {}
     has_explicit_bracket_refs = False
+    ref_en_re = re.compile(rf"^({_LATIN_SURNAME_PAT})(?![{_LATIN_ALPHA}0-9_])")
 
     for rline in ref_lines:
-        s = rline.strip()
+        s = unicodedata.normalize("NFC", rline).strip()
         if not s:
             continue
         idx_num: int | None = None
@@ -1177,48 +1361,63 @@ def check_citations_1to1(body_lines: list[str], ref_lines: list[str], file_rel: 
             continue
 
         ay: tuple[str, str] | None = None
-        m_yr = re.search(r"\b((?:18|19|20)\d{2}[a-z]?)\b", s)
-        m_en = re.match(r"^([A-Z][A-Za-z'`-]+)", s)
+        pub_yr = _extract_ref_pub_year(s)
+        m_en = ref_en_re.match(s)
         m_zh = re.match(r"^([\u4e00-\u9fff]{2,4})(?=[,，.。\s、和与等（(])", s)
-        if m_en and m_yr:
-            ay = (m_en.group(1).lower(), m_yr.group(1))
-        elif m_zh and m_yr:
-            ay = (m_zh.group(1), m_yr.group(1))
+        if m_en and pub_yr:
+            raw_surname = m_en.group(1)
+            norm_surname = _normalize_author_key(raw_surname)
+            author_display_map.setdefault(norm_surname, raw_surname)
+            ay = (norm_surname, pub_yr)
+        elif m_zh and pub_yr:
+            zh_name = m_zh.group(1)
+            author_display_map.setdefault(zh_name, zh_name)
+            ay = (zh_name, pub_yr)
 
         if idx_num is not None:
             ref_num_set.add(idx_num)
         if ay is not None:
             ref_ay_set.add(ay)
         if idx_num is not None or ay is not None:
-            label = f"[{idx_num}]" if (has_explicit_bracket_refs and ay is None) else (
-                f"{ay[0].title() if ay[0].isascii() else ay[0]} ({ay[1]})" if ay else f"[{idx_num}]"
-            )
+            if has_explicit_bracket_refs and ay is None:
+                label = f"[{idx_num}]"
+            elif ay is not None:
+                disp_name = author_display_map.get(ay[0], ay[0] if _CJK_RE.search(ay[0]) else ay[0].title())
+                label = f"{disp_name} ({ay[1]})"
+            else:
+                label = f"[{idx_num}]"
             ref_entries.append({"index": idx_num, "ay": ay, "label": label})
 
     cited_ay: set[tuple[str, str]] = set()
 
-    # 1. Narrative English author-year: `Smith (2020)`, `Smith & Lee (2020)`, `Smith and Lee (2020)`, `Smith et al. (2020)`
+    # 1. Narrative English author-year: `Smith (2020)`, `van Oldenborgh et al. (2021)`, `Liu, Liang, and Weisberg (2007)`
     en_narr_re = re.compile(
-        r"\b([A-Z][A-Za-z'`-]+)(?:\s+(?:et\s+al\.|(?:and|&)\s+[A-Z][A-Za-z'`-]+))?\s*[（(]((?:18|19|20)\d{2}[a-z]?)[）)]"
+        rf"(?<![{_LATIN_ALPHA}0-9_])({_LATIN_SURNAME_PAT})(?![{_LATIN_ALPHA}0-9_])"
+        rf"({_EN_COAUTHOR_TAIL_PAT})?"
+        rf"\s*[（(]({_YEAR_ATOM_PAT}(?:\s*[,，;；]\s*{_YEAR_ATOM_PAT})*)[）)]"
     )
-    for m in en_narr_re.finditer(body_text):
-        surname = m.group(1).lower()
-        yr = m.group(2)
+    for m in en_narr_re.finditer(cite_body):
+        raw_surname = m.group(1)
+        surname = _normalize_author_key(raw_surname)
         if surname in _NON_AUTHOR_HEADWORDS:
             continue
-        if surname in _METHOD_EPONYMS and (surname, yr) not in ref_ay_set:
-            continue
-        cited_ay.add((surname, yr))
+        for yr in re.findall(r"(?:18|19|20)\d{2}[a-z]?", m.group(3)):
+            if _is_acronym_or_tech_token(raw_surname) and (surname, yr) not in ref_ay_set:
+                continue
+            if surname in _METHOD_EPONYMS and (surname, yr) not in ref_ay_set:
+                continue
+            author_display_map.setdefault(surname, raw_surname)
+            cited_ay.add((surname, yr))
 
     # 2. Narrative Chinese author-year:
-    #    Resolve `A 等 (YYYY)` and `A 和/与/、 B (YYYY)` first, masking matched multi-author spans
-    #    so single-author patterns never double-extract second author `B` (`李四` in `张三和李四 (2021)`),
+    #    Resolve `A 等 (YYYY)`, `A 和/与/、 B (YYYY)`, and `A、B 和 C (YYYY)` first, masking matched spans
+    #    so single-author patterns never double-extract co-authors,
     #    while distinguishing `<noun A> 与 <single-author B> (YYYY)` (`演化特征与王五 (2021)`).
     zh_masked_spans: list[tuple[int, int]] = []
     zh_narr_multi_re = re.compile(
-        r"([\u4e00-\u9fff]{2,8})\s*(?:(和|与|、)\s*([\u4e00-\u9fff]{2,4})|(等))\s*[（(]((?:18|19|20)\d{2}[a-z]?)[）)]"
+        rf"([\u4e00-\u9fff]{{2,8}})(?:\s*、\s*[\u4e00-\u9fff]{{2,4}})*\s*(?:(和|与|、)\s*([\u4e00-\u9fff]{{2,4}})|(等))\s*[（(]({_YEAR_ATOM_PAT})[）)]"
     )
-    for m in zh_narr_multi_re.finditer(body_text):
+    for m in zh_narr_multi_re.finditer(cite_body):
         raw_cand = m.group(1)
         conj = m.group(2) or ""
         second_cand = (m.group(3) or "").strip()
@@ -1250,7 +1449,7 @@ def check_citations_1to1(body_lines: list[str], ref_lines: list[str], file_rel: 
                 cited_ay.add((second_cand, yr))
                 zh_masked_spans.append((m.start(), m.end()))
 
-    zh_single_text_chars = list(body_text)
+    zh_single_text_chars = list(cite_body)
     for sp_s, sp_e in zh_masked_spans:
         for pos in range(sp_s, sp_e):
             zh_single_text_chars[pos] = " "
@@ -1258,15 +1457,15 @@ def check_citations_1to1(body_lines: list[str], ref_lines: list[str], file_rel: 
 
     # 2b. Narrative single-author Chinese author-year on remaining unmasked prose (`王五 (2021) 指出...`)
     for ref_author, ref_yr in ref_ay_set:
-        if not ref_author.isascii():
+        if _CJK_RE.search(ref_author):
             if re.search(rf"{re.escape(ref_author)}\s*[（(]{re.escape(ref_yr)}[）)]", zh_single_body):
                 cited_ay.add((ref_author, ref_yr))
 
     zh_single_cue_re = re.compile(
-        r"(?:根据|按照|结合|参考|对比|参见|正如|沿用|参照|引自|[与和同跟如按据较])\s*([\u4e00-\u9fff]{2,4})\s*[（(]((?:18|19|20)\d{2}[a-z]?)[）)]"
+        rf"(?:根据|按照|结合|参考|对比|参见|正如|沿用|参照|引自|[与和同跟如按据较])\s*([\u4e00-\u9fff]{{2,4}})\s*[（(]({_YEAR_ATOM_PAT})[）)]"
     )
     zh_single_verb_re = re.compile(
-        r"([\u4e00-\u9fff]{2,8})\s*[（(]((?:18|19|20)\d{2}[a-z]?)[）)]\s*(?:指出|提出|发现|证明|表明|认为|分析|观测|模拟|报道|给出|建立|推导|的[\u4e00-\u9fff]{2,8})"
+        rf"([\u4e00-\u9fff]{{2,8}})\s*[（(]({_YEAR_ATOM_PAT})[）)]\s*(?:指出|提出|发现|证明|表明|认为|分析|观测|模拟|报道|给出|建立|推导|的[\u4e00-\u9fff]{{2,8}})"
     )
     for m_sc in zh_single_cue_re.finditer(zh_single_body):
         cand, yr = m_sc.group(1).strip(), m_sc.group(2)
@@ -1281,32 +1480,54 @@ def check_citations_1to1(body_lines: list[str], ref_lines: list[str], file_rel: 
         if _is_valid_zh_author_token(cand):
             cited_ay.add((cand, yr))
 
-    # 3. Parenthetical citations: `(Smith & Lee, 2020; Wang et al., 2021; 张三和李四, 2021)`
-    for paren in re.findall(r"[（(]([^（）()\n]{4,180})[）)]", body_text):
+    # 3. Parenthetical citations (immune to nested formula parens, >180-char blocks, 3+ authors, APA `,&`, and AMS no-comma style):
+    #    e.g. `(Smith, & Lee, 2020; van Oldenborgh et al., 2021; Liu et al. 2007; 即 $|W_n(s)|^2/s$；Liu, Liang, and Weisberg, 2007)`
+    en_paren_re = re.compile(
+        rf"(?<![{_LATIN_ALPHA}0-9_])({_LATIN_SURNAME_PAT})(?![{_LATIN_ALPHA}0-9_])"
+        rf"({_EN_COAUTHOR_TAIL_PAT})?"
+        rf"(?:(\s*[,，]\s*)|(\s+))"
+        rf"({_YEAR_ATOM_PAT}(?:\s*[,，]\s*{_YEAR_ATOM_PAT})*)(?![{_LATIN_ALPHA}0-9_])"
+    )
+    zh_paren_re = re.compile(
+        rf"([\u4e00-\u9fff]{{2,4}})(?:\s*、\s*[\u4e00-\u9fff]{{2,4}})*(?:\s*(?:(?:和|与|、)\s*[\u4e00-\u9fff]{{2,4}}|等))?\s*[,，]\s*({_YEAR_ATOM_PAT}(?:\s*[,，]\s*{_YEAR_ATOM_PAT})*)"
+    )
+    for paren in _extract_all_parentheticals(cite_body):
         for seg in re.split(r"[;；]", paren):
             seg = seg.strip()
-            m_en_p = re.search(
-                r"\b([A-Z][A-Za-z'`-]+)(?:\s+et\s+al\.|\s+(?:and|&)\s+[A-Z][A-Za-z'`-]+)?\s*[,，]\s*((?:18|19|20)\d{2}[a-z]?)\b",
-                seg,
-            )
-            if m_en_p:
-                surname = m_en_p.group(1).lower()
-                yr = m_en_p.group(2)
-                if surname not in _NON_AUTHOR_HEADWORDS:
-                    cited_ay.add((surname, yr))
+            if not seg:
                 continue
-            m_zh_p = re.search(
-                r"([\u4e00-\u9fff]{2,4})(?:\s*(?:(?:和|与|、)\s*[\u4e00-\u9fff]{2,4}|等))?\s*[,，]\s*((?:18|19|20)\d{2}[a-z]?)\b",
-                seg,
-            )
-            if m_zh_p:
+            matched_en = False
+            for m_en_p in en_paren_re.finditer(seg):
+                raw_surname = m_en_p.group(1)
+                has_coauthor_tail = bool(m_en_p.group(2))
+                has_comma = bool(m_en_p.group(3))
+                surname = _normalize_author_key(raw_surname)
+                if surname in _NON_AUTHOR_HEADWORDS:
+                    continue
+                for yr in re.findall(r"(?:18|19|20)\d{2}[a-z]?", m_en_p.group(5)):
+                    if not has_comma:
+                        if not has_coauthor_tail and (surname, yr) not in ref_ay_set:
+                            continue
+                        if surname in _CALENDAR_HEADWORDS and (surname, yr) not in ref_ay_set:
+                            continue
+                    if _is_acronym_or_tech_token(raw_surname) and (surname, yr) not in ref_ay_set:
+                        continue
+                    if surname in _METHOD_EPONYMS and (surname, yr) not in ref_ay_set:
+                        continue
+                    author_display_map.setdefault(surname, raw_surname)
+                    cited_ay.add((surname, yr))
+                    matched_en = True
+            if matched_en:
+                continue
+            for m_zh_p in zh_paren_re.finditer(seg):
                 cand = m_zh_p.group(1)
                 if len(cand) >= 3 and cand[0] in "与和及同跟如按据由":
                     cand = cand[1:]
                 if _is_valid_zh_author_token(cand):
-                    cited_ay.add((cand, m_zh_p.group(2)))
+                    for yr in re.findall(r"(?:18|19|20)\d{2}[a-z]?", m_zh_p.group(2)):
+                        cited_ay.add((cand, yr))
 
-    # 4. Numbered bracket citations: `[1]`, `[1, 3]`, `[2-4]` (excluding physical/math intervals like `区间 [1, 16] req/s`)
+    # 4. Numbered bracket citations: `[1]`, `ERA5[59]`, `[1, 3]`, `[2-4]` (excluding physical/math intervals & array subscripts)
     cited_nums: set[int] = set()
     _unit_after_brk_re = re.compile(
         r"^\s*(?:req/s|tok/s|ms/tok|ms|us|µs|s|km|m|cm|mm|K|°C|℃|hPa|Pa|W|J|GiB|GB|MB|MiB|TB|Hz|GHz|%|pp)\b"
@@ -1315,15 +1536,19 @@ def check_citations_1to1(body_lines: list[str], ref_lines: list[str], file_rel: 
         r"(?:区间|范围|介于|属于|取值|索引|维度|形状|并发|shape|range|interval|in|∈|=)\s*$",
         flags=re.IGNORECASE,
     )
-    for m_num in re.finditer(r"(?<![A-Za-z0-9_`^])\[(\d{1,3}(?:\s*[,，\-–—]\s*\d{1,3})*)\](?!\()", body_text):
-        after_ctx = body_text[m_num.end() : m_num.end() + 16]
-        before_ctx = body_text[max(0, m_num.start() - 12) : m_num.start()]
+    _lowercase_ident_before_brk_re = re.compile(rf"(?<![{_LATIN_ALPHA}0-9_])[{_LATIN_LOWER}_][{_LATIN_ALPHA}0-9_]*$")
+    for m_num in re.finditer(r"(?<![_`^\\\]])\[(\d{1,3}(?:\s*[,，\-–—]\s*\d{1,3})*)\](?!\()", cite_body):
+        after_ctx = cite_body[m_num.end() : m_num.end() + 16]
+        before_ctx = cite_body[max(0, m_num.start() - 24) : m_num.start()]
         if _unit_after_brk_re.match(after_ctx) or _interval_before_brk_re.search(before_ctx):
+            continue
+        if _lowercase_ident_before_brk_re.search(before_ctx):
             continue
         cited_nums.update(_expand_bracket_numbers(m_num.group(1)))
 
     for author, yr in sorted(cited_ay - ref_ay_set):
-        disp = f"{author.title() if author.isascii() else author} ({yr})"
+        disp_name = author_display_map.get(author, author if _CJK_RE.search(author) else author.title())
+        disp = f"{disp_name} ({yr})"
         issues.append(
             {
                 "severity": "FAIL",
@@ -1502,40 +1727,245 @@ def check_tex_braces_and_citations(raw: str, path: Path, file_rel: str) -> list[
     return issues
 
 
+_EN_ABBR_DOT_RE = re.compile(
+    r"\b(?:Fig|Figs|Eq|Eqs|Sec|Sect|Sects|Ch|Chap|No|Nos|Vol|al|vs|cf|etc|approx|ca|"
+    r"Dr|Prof|Mr|Mrs|Ms|St|Jr|Sr|Ref|Refs|Tab|Suppl|App|sp|spp|var|subsp|dept|univ|"
+    r"ed|eds|pp|e\.g|i\.e|viz)\.",
+    flags=re.IGNORECASE,
+)
+_EN_INITIAL_DOT_RE = re.compile(
+    r"(?<!\d\s)(?<!\bAppendix\s)(?<!\bPanel\s)(?<!\bPart\s)(?<!\bCase\s)(?<!\bType\s)(?<!\bModel\s)"
+    r"(?<!\bScenario\s)(?<!\bExperiment\s)(?<!\bGroup\s)(?<!\bRegime\s)(?<!\bScheme\s)(?<!\bPhase\s)"
+    r"(?<!\bClass\s)(?<!\bOption\s)(?<!\bRegion\s)(?<!\bZone\s)(?<!\bSector\s)"
+    r"\b[A-Z]\."
+    r"(?!\s+(?:However|Moreover|Furthermore|Consequently|Therefore|Nevertheless|Meanwhile|Instead|"
+    r"Specifically|Notably|Importantly|Overall|Finally|Here|Thus|Hence)\b[, ]\s*)"
+    r"(?!\s+(?:In|On|At|Under|Across|For|By|With|From|Using|During|After|Before|Although|While|"
+    r"Whereas|Because|Since|When|Where|If|The|This|These|That|Those|We|Our|It|Both|All|Each)\s+)"
+    r"(?=\s+[A-Z])"
+)
+_EN_LEADING_NUM_DOT_RE = re.compile(r"^(\s*\d+)\.(?=\s)")
+_DOT_TOKEN = "〖DOT〗"
+
+
+def _split_prose_sentences(visible_line: str, eff_profile: str) -> list[str]:
+    """Split Chinese, English, or bilingual lines into individual sentences without breaking decimals/abbreviations."""
+    sent_delim = r"[。！？!?；;\n]" if eff_profile in {"showcase_zh", "ppt_zh"} else r"[。！？!?\n]"
+    masked = _EN_LEADING_NUM_DOT_RE.sub(rf"\1{_DOT_TOKEN}", visible_line)
+    masked = _EN_ABBR_DOT_RE.sub(lambda m: m.group(0)[:-1] + _DOT_TOKEN, masked)
+    masked = _EN_INITIAL_DOT_RE.sub(lambda m: m.group(0)[:-1] + _DOT_TOKEN, masked)
+    out: list[str] = []
+    for chunk in re.split(sent_delim, masked):
+        chunk_s = chunk.strip()
+        if not chunk_s:
+            continue
+        for sub in re.split(r"\.(?:['\"”’)\]]*)\s+(?=[A-Z\u4e00-\u9fff$〖\"“‘(\[])", chunk_s):
+            restored = sub.replace(_DOT_TOKEN, ".").strip()
+            if restored:
+                out.append(restored)
+    return out
+
+
+def _has_coarse_grid_deg(line: str) -> bool:
+    for m_deg in _COARSE_GRID_DEG_RE.finditer(line):
+        prefix = line[max(0, m_deg.start() - 12) : m_deg.start()]
+        if not _ANGLE_DEG_PREFIX_RE.search(prefix):
+            return True
+    return False
+
+
+def _find_spurious_subgrid_km(line: str) -> str | None:
+    """Detect horizontal single-kilometer (`>= 100 km` non-zero units digit) or unapproximated sub-km precision on coarse grids."""
+    for m in _SUBGRID_2D_OR_1D_KM_RE.finditer(line):
+        dims = [m.group(1)]
+        if m.group(2):
+            dims.append(m.group(2))
+        prefix = line[max(0, m.start() - 6) : m.start()]
+        has_approx = bool(_APPROX_KM_PREFIX_RE.search(prefix))
+        vert_prefix = line[max(0, m.start() - 14) : m.start()]
+        if len(dims) == 1 and _VERTICAL_KM_PREFIX_RE.search(vert_prefix):
+            continue
+        for d in dims:
+            clean_d = d.replace(",", "")
+            try:
+                val = float(clean_d)
+            except ValueError:
+                continue
+            if "." in clean_d:
+                dec_len = len(clean_d.split(".", 1)[1])
+                if val >= 100.0 or dec_len >= 2 or (val >= 10.0 and not has_approx):
+                    return m.group(0)
+            else:
+                # 1- and 2-digit integers (< 100 km, e.g. '约 12 km' tropopause or '55 km' nominal grid spacing)
+                # are vertical altitudes/depths or grid-scale summaries, not horizontal 1-km overprecision.
+                if val >= 100.0 and clean_d[-1] != "0":
+                    return m.group(0)
+    return None
+
+
+_PURE_CITE_LEAD_CUE_RE = re.compile(
+    r"^(?:e\.g\.|cf\.|see(?:\s+also)?|参见|详见|参照|引自|如|例如)\s*[,，]?\s*",
+    flags=re.IGNORECASE,
+)
+_PURE_EN_CITE_SEG_RE = re.compile(
+    rf"^(?:[A-Z][A-Za-z0-9-]{{1,15}}|{_LATIN_SURNAME_PAT})(?:{_EN_COAUTHOR_TAIL_PAT})?"
+    rf"(?:\s*[,，]\s*|\s+){_YEAR_ATOM_PAT}(?:\s*[,，]\s*{_YEAR_ATOM_PAT})*$"
+)
+_PURE_ZH_CITE_SEG_RE = re.compile(
+    rf"^[\u4e00-\u9fff]{{2,4}}(?:\s*、\s*[\u4e00-\u9fff]{{2,4}})*(?:\s*(?:(?:和|与|、)\s*[\u4e00-\u9fff]{{2,4}}|等))?"
+    rf"\s*[,，]\s*{_YEAR_ATOM_PAT}(?:\s*[,，]\s*{_YEAR_ATOM_PAT})*$"
+)
+_PURE_NUM_CITE_SEG_RE = re.compile(r"^\[?\d{1,3}(?:\s*[,，\-–—]\s*\d{1,3})*\]?$")
+_NARR_CITE_YEAR_RE = re.compile(
+    rf"(?:(?:{_LATIN_SURNAME_PAT})(?:{_EN_COAUTHOR_TAIL_PAT})?"
+    rf"|[\u4e00-\u9fff]{{2,4}}(?:\s*、\s*[\u4e00-\u9fff]{{2,4}})*\s*(?:(?:和|与|、)\s*[\u4e00-\u9fff]{{2,4}}|等))"
+    rf"\s*[（(]({_YEAR_ATOM_PAT}(?:\s*[,，;；]\s*{_YEAR_ATOM_PAT})*)[）)]"
+)
+_INLINE_MATH_SPAN_RE = re.compile(r"(?<!\\)\$([^$\n]+?)(?<!\\)\$")
+_MATH_STYLE_CMD_RE = re.compile(
+    r"\\(?:mathrm|mathbf|mathit|mathsf|mathcal|mathbb|text|textbf|textit|operatorname|hat|bar|tilde|vec|dot|overline|underline)\{([^{}]*)\}"
+)
+_MATH_FRAC_CMD_RE = re.compile(r"\\frac\{([^{}]*)\}\{([^{}]*)\}")
+_MATH_SPACE_CMD_RE = re.compile(r"\\(?:left|right|bigl|bigr|Bigl|Bigr|quad|qquad|limits|displaystyle|[,;:!])")
+
+
+def _is_pure_citation_parenthetical(pm: str) -> bool:
+    s = unicodedata.normalize("NFC", pm).strip()
+    if not s or any(ch in s for ch in ("=", "<", ">", "≤", "≥", "%", "±", "$")):
+        return False
+    segs = [seg.strip() for seg in re.split(r"[;；]", s) if seg.strip()]
+    if not segs:
+        return False
+    for seg in segs:
+        clean_seg = _PURE_CITE_LEAD_CUE_RE.sub("", seg).strip()
+        if not clean_seg:
+            return False
+        if not (
+            _PURE_EN_CITE_SEG_RE.match(clean_seg)
+            or _PURE_ZH_CITE_SEG_RE.match(clean_seg)
+            or _PURE_NUM_CITE_SEG_RE.match(clean_seg)
+        ):
+            return False
+    return True
+
+
+def _strip_pure_citation_parentheticals(text: str) -> str:
+    remove_ranges: list[tuple[int, int]] = []
+    depth = 0
+    start = -1
+    for idx_ch, ch in enumerate(text):
+        if ch in "（(":
+            if depth == 0:
+                start = idx_ch
+            depth += 1
+        elif ch in "）)" and depth > 0:
+            depth -= 1
+            if depth == 0 and start >= 0:
+                inner = text[start + 1 : idx_ch]
+                if _is_pure_citation_parenthetical(inner):
+                    remove_ranges.append((start, idx_ch + 1))
+                start = -1
+    if not remove_ranges:
+        return text
+    out_parts: list[str] = []
+    prev = 0
+    for r_s, r_e in remove_ranges:
+        out_parts.append(text[prev:r_s])
+        prev = r_e
+    out_parts.append(text[prev:])
+    return "".join(out_parts)
+
+
+def _render_inline_math_display(text: str) -> str:
+    def _repl_math(m: re.Match[str]) -> str:
+        inner = m.group(1)
+        if "\\" not in inner:
+            return m.group(0)
+        for _ in range(3):
+            next_inner = _MATH_STYLE_CMD_RE.sub(r"\1", inner)
+            next_inner = _MATH_FRAC_CMD_RE.sub(r"\1/\2", next_inner)
+            if next_inner == inner:
+                break
+            inner = next_inner
+        inner = _MATH_SPACE_CMD_RE.sub("", inner)
+        inner = inner.replace(r"\ ", " ")
+        inner = re.sub(r"\\[A-Za-z]+", "α", inner)
+        return f"${inner}$"
+
+    return _INLINE_MATH_SPAN_RE.sub(_repl_math, text)
+
+
 def _count_metric_numbers(sentence: str) -> int:
-    cleaned = sentence.replace(CODE_TOKEN, " ").replace(BOOK_TOKEN, " ").replace(PROT_TOKEN, " ")
+    cleaned = _strip_pure_citation_parentheticals(sentence)
+    cleaned = _NARR_CITE_YEAR_RE.sub(lambda m: m.group(0)[: m.start(1) - m.start(0)] + " ", cleaned)
+    cleaned = cleaned.replace(CODE_TOKEN, " ").replace(BOOK_TOKEN, " ").replace(PROT_TOKEN, " ")
     cleaned = re.sub(r"(?:Fig\.?|Figure|Table|图|表)\s*S?\d+[a-zA-Z]?", " ", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\bP(?:5|10|20|25|50|75|80|90|95|99)\b", " ", cleaned)
     cleaned = re.sub(
-        r"\b(?:INT4|INT8|FP8|FP16|BF16|FP32|TF32|UTF-8|HTTP|IPv4|IPv6|H100|A100|V100|\d+K|\d+-bit)\b",
+        r"\b(?:INT4|INT8|FP8|FP16|BF16|FP32|TF32|UTF-8|HTTP|IPv4|IPv6|H100|A100|V100|[123]D|1pctCO2|\d+K|\d+-bit)\b",
         " ",
         cleaned,
         flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\bAR\(\d+\)", " ", cleaned)
+    # Strip hyphenated model/filter/scenario names (e.g. Lanczos-30, SSP5-8.5, CIFAR-10, SHA-256)
+    cleaned = re.sub(r"\b[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)?[A-Za-z]?\b", " ", cleaned)
+    # Collapse M/DD calendar dates (e.g. 6/15–7/15, 7/01) into a single numeric item
+    cleaned = re.sub(r"\b\d{1,2}/\d{1,2}(?:\s*[–—~～-]\s*\d{1,2}/\d{1,2})?\b", " 1 ", cleaned)
+    # Collapse compact a–b numeric intervals (e.g. 10–30 d, 23°–27°N, 0.58–0.67, 1–16 req/s) into a single item
+    cleaned = re.sub(
+        r"(?<![A-Za-z0-9_])[+-−]?\d+(?:\.\d+)?%?\s*°?[NSEW]?\s*[–—~～-]\s*[+-−]?\d+(?:\.\d+)?%?",
+        " 1 ",
+        cleaned,
     )
     return len(re.findall(r"(?<![A-Za-z0-9_])[+-−]?\d+(?:\.\d+)?%?", cleaned))
 
 
 def _classify_section_heading(htitle: str) -> str:
     clean = _SEC_NUM_PREFIX_RE.sub("", htitle.strip()).strip()
-    if re.search(r"^(?:参考文献|References|Bibliography)(?:$|[\s:：A-Za-z0-9（(])", clean, re.I):
+    if re.search(
+        r"(?:^(?:参考文献|References|Bibliography)(?:$|[\s:：A-Za-z0-9（(])|(?:参考文献|References|Bibliography)\s*(?:$|[\s:：（(]))",
+        clean,
+        re.I,
+    ):
         return "references"
     if re.search(r"^(?:附\s*\d+|附录|补充说明|补充材料|Appendix\b)", clean, re.I):
         return "appendix"
     if re.search(
-        r"(?:资料|数据与方法|材料与方法|研究方法|^方法(?:$|[\s:：与及和])|实验设置|基准设置|\bData\b|\bMethods\b|Experimental\s+Setup|Benchmark\s+Setup)",
+        r"(?:资料|数据与方法|材料与方法|研究方法|在线方法|^方法(?:$|[\s:：与及和（(])|实验设置|基准设置|"
+        r"数据与代码可用性|数据可用性|代码可用性|\bData\b|\bMethods\b|Experimental\s+Setup|Benchmark\s+Setup|"
+        r"Data\s+Availability|Code\s+Availability)",
         clean,
         re.I,
     ):
         return "methods"
-    if re.search(r"^(?:图注|表注|图题|Figure\s+Captions|Table\s+Captions|Captions)", clean, re.I):
+    if re.search(r"^(?:图注|表注|图题|Figure\s+Captions|Table\s+Captions|Captions|Figure\s+Legends|Table\s+Legends)", clean, re.I):
         return "captions"
     return "body"
 
 
-def _extract_tex_heading_title(s_tex: str) -> str | None:
-    m = re.match(r"^\\(?:chapter|(?:sub)*section)\*?\{", s_tex)
+def _update_section_state(
+    heading_level: int,
+    heading_title: str,
+    cur_kind: str,
+    cur_root_level: int,
+) -> tuple[str, int]:
+    own_kind = _classify_section_heading(heading_title)
+    if own_kind != "body":
+        if cur_kind == own_kind and 0 < cur_root_level <= heading_level:
+            return own_kind, cur_root_level
+        return own_kind, heading_level
+    if cur_kind != "body" and cur_root_level > 0 and heading_level > cur_root_level:
+        return cur_kind, cur_root_level
+    return "body", 0
+
+
+def _extract_tex_heading_info(s_tex: str) -> tuple[int, str] | None:
+    m = re.match(r"^\\(chapter|(?:sub)*section)\*?\{", s_tex)
     if not m:
         return None
+    cmd = m.group(1)
+    level = 1 if cmd == "chapter" else (2 + cmd.count("sub"))
     i = m.end()
     depth = 1
     start = i
@@ -1549,9 +1979,9 @@ def _extract_tex_heading_title(s_tex: str) -> str | None:
         elif ch == "}":
             depth -= 1
             if depth == 0:
-                return s_tex[start:i].strip()
+                return level, s_tex[start:i].strip()
         i += 1
-    return s_tex[start:].strip()
+    return level, s_tex[start:].strip()
 
 
 def _is_text_card_table_row(stripped_row: str) -> bool:
@@ -1585,8 +2015,10 @@ def audit_prose_file(
 
     in_code_fence = False
     in_html_comment = False
+    in_display_math = False
     in_tex_skip_env = False
     section_kind = "body"  # body | methods | captions | appendix | references
+    section_root_level = 0
     body_lines: list[str] = []
     ref_lines: list[str] = []
     sent_hanzi_counts: list[int] = []
@@ -1595,6 +2027,8 @@ def audit_prose_file(
 
     max_hanzi = int(rhythm_cfg.get("max_sentence_hanzi", 120 if eff_profile == "showcase_zh" else 125))
     max_vis = int(rhythm_cfg.get("max_visible_chars", 240 if eff_profile == "showcase_zh" else 185))
+    max_en_words = int(rhythm_cfg.get("max_sentence_words_en", 65))
+    max_en_vis = int(rhythm_cfg.get("max_visible_chars_en", 450))
     max_paren = int(rhythm_cfg.get("max_parenthetical_chars", 36 if eff_profile == "showcase_zh" else 24))
     max_nums = int(
         rhythm_cfg.get(
@@ -1638,9 +2072,11 @@ def audit_prose_file(
                 continue
             if in_tex_skip_env:
                 continue
-            tex_htitle = _extract_tex_heading_title(s_tex)
-            if tex_htitle is not None:
-                section_kind = _classify_section_heading(tex_htitle)
+            tex_hinfo = _extract_tex_heading_info(s_tex)
+            if tex_hinfo is not None:
+                section_kind, section_root_level = _update_section_state(
+                    tex_hinfo[0], tex_hinfo[1], section_kind, section_root_level
+                )
                 continue
 
         stripped = raw_line.strip()
@@ -1648,10 +2084,27 @@ def audit_prose_file(
             flagged_text_card_table = False
             continue
 
-        # Section tracking (supports numbered headings like `## 2 方法`, `## 六、参考文献`, `## 附录A`)
-        m_hdr = re.match(r"^#{1,4}\s*(.+)$", stripped)
+        dd_count = stripped.count("$$")
+        is_single_line_display_math = stripped.startswith("$$") and stripped.endswith("$$") and len(stripped) >= 4 and dd_count >= 2
+        if in_display_math:
+            issues.extend(check_universal_invariants(_unwrap_tex_prose_for_invariants(sanitize_inline_markdown(raw_line)), idx, file_rel))
+            if dd_count % 2 == 1:
+                in_display_math = False
+            continue
+        if is_single_line_display_math:
+            issues.extend(check_universal_invariants(_unwrap_tex_prose_for_invariants(sanitize_inline_markdown(raw_line)), idx, file_rel))
+            continue
+        if stripped.startswith("$$") and dd_count % 2 == 1:
+            in_display_math = True
+            issues.extend(check_universal_invariants(_unwrap_tex_prose_for_invariants(sanitize_inline_markdown(raw_line)), idx, file_rel))
+            continue
+
+        # Section tracking (supports numbered headings & subsection inheritance under Methods/References/Appendix/Captions)
+        m_hdr = re.match(r"^(#{1,6})\s*(.+)$", stripped)
         if m_hdr:
-            section_kind = _classify_section_heading(m_hdr.group(1))
+            section_kind, section_root_level = _update_section_state(
+                len(m_hdr.group(1)), m_hdr.group(2), section_kind, section_root_level
+            )
             continue
 
         if section_kind == "references":
@@ -1732,8 +2185,8 @@ def audit_prose_file(
 
         line = sanitize_inline_markdown(raw_line)
         if eff_profile == "manuscript_en_tex":
-            # Strip LaTeX command names like \textbf{...} -> {...} so command tokens don't interfere with prose checks
-            line_for_inv = re.sub(r"\\[A-Za-z@]+", " ", line)
+            # Unwrap \text{...}/\mathrm{...} and strip LaTeX command tokens before universal invariant checks
+            line_for_inv = _unwrap_tex_prose_for_invariants(line)
         else:
             line_for_inv = line
 
@@ -1836,19 +2289,19 @@ def audit_prose_file(
                 )
 
             # Spurious subgrid / benchmark precision
-            if _COARSE_GRID_DEG_RE.search(line) and _SUBGRID_KM_RE.search(line):
-                m_km = _SUBGRID_KM_RE.search(line)
-                assert m_km is not None
-                issues.append(
-                    {
-                        "severity": "WARN",
-                        "rule": "spurious_subgrid_precision",
-                        "file": file_rel,
-                        "line": idx,
-                        "snippet": m_km.group(0),
-                        "message": f"Single-kilometer precision '{m_km.group(0)}' reported alongside a coarse degree grid; round to match grid resolution.",
-                    }
-                )
+            if _has_coarse_grid_deg(line):
+                subgrid_snip = _find_spurious_subgrid_km(line)
+                if subgrid_snip is not None:
+                    issues.append(
+                        {
+                            "severity": "WARN",
+                            "rule": "spurious_subgrid_precision",
+                            "file": file_rel,
+                            "line": idx,
+                            "snippet": subgrid_snip,
+                            "message": f"Single-kilometer precision '{subgrid_snip}' reported alongside a coarse degree grid; round to match grid resolution.",
+                        }
+                    )
             for m_ob in _OVERPRECISE_BENCH_RE.finditer(line):
                 issues.append(
                     {
@@ -1939,7 +2392,8 @@ def audit_prose_file(
                         "message": "Formal manuscript body should use continuous academic paragraphs rather than bullet lists.",
                     }
                 )
-            if "**" in stripped:
+            prose_no_math_or_code = _INLINE_MATH_SPAN_RE.sub(" ", line)
+            if "**" in prose_no_math_or_code:
                 issues.append(
                     {
                         "severity": "FAIL",
@@ -1959,7 +2413,10 @@ def audit_prose_file(
             and not is_standalone_caption
         ):
             for pm in _extract_outer_parentheticals(line):
-                if len(_CJK_RE.findall(pm)) >= max_paren or len(pm) >= max_paren * 3:
+                if _is_pure_citation_parenthetical(pm):
+                    continue
+                pm_disp = _render_inline_math_display(pm)
+                if len(_CJK_RE.findall(pm_disp)) >= max_paren or len(pm_disp) >= max_paren * 3:
                     long_parens += 1
                     issues.append(
                         {
@@ -1976,9 +2433,8 @@ def audit_prose_file(
             continue
 
         # Sentence-level cadence, number density, and unary multiplier checks
-        sent_delim = r"[。！？!?；]" if eff_profile == "showcase_zh" else r"[。！？!?]"
         visible_line = re.sub(r"\*\*|`", "", line)
-        for sent in re.split(sent_delim, visible_line):
+        for sent in _split_prose_sentences(visible_line, eff_profile):
             s = sent.strip()
             if not s:
                 continue
@@ -1987,17 +2443,32 @@ def audit_prose_file(
                 sent_hanzi_counts.append(hz)
 
             if eff_profile in {"manuscript_zh", "showcase_zh"} and section_kind != "appendix":
-                if hz > max_hanzi or len(s) > max_vis:
-                    issues.append(
-                        {
-                            "severity": "WARN",
-                            "rule": "overlong_sentence",
-                            "file": file_rel,
-                            "line": idx,
-                            "snippet": s[:45] + "...",
-                            "message": f"Sentence length ({hz} Hanzi / {len(s)} chars) exceeds rhythm cap ({max_hanzi} Hanzi / {max_vis} chars).",
-                        }
-                    )
+                s_prose = _render_inline_math_display(_strip_pure_citation_parentheticals(s)).strip()
+                if hz > 0:
+                    if hz > max_hanzi or len(s_prose) > max_vis:
+                        issues.append(
+                            {
+                                "severity": "WARN",
+                                "rule": "overlong_sentence",
+                                "file": file_rel,
+                                "line": idx,
+                                "snippet": s[:45] + "...",
+                                "message": f"Sentence length ({hz} Hanzi / {len(s_prose)} chars) exceeds rhythm cap ({max_hanzi} Hanzi / {max_vis} chars).",
+                            }
+                        )
+                elif re.search(r"[A-Za-z]", s):
+                    en_words = len(s_prose.split())
+                    if en_words > max_en_words or len(s_prose) > max_en_vis:
+                        issues.append(
+                            {
+                                "severity": "WARN",
+                                "rule": "overlong_sentence",
+                                "file": file_rel,
+                                "line": idx,
+                                "snippet": s[:45] + "...",
+                                "message": f"English sentence length ({en_words} words / {len(s_prose)} chars) exceeds rhythm cap ({max_en_words} words / {max_en_vis} chars).",
+                            }
+                        )
 
                 num_cnt = _count_metric_numbers(s)
                 if num_cnt > max_nums:
@@ -2013,7 +2484,7 @@ def audit_prose_file(
                     )
 
                 for m_nx in _UNARY_NX_RE.finditer(s):
-                    if eff_profile == "manuscript_zh":
+                    if eff_profile == "manuscript_zh" and hz > 0:
                         issues.append(
                             {
                                 "severity": "WARN",
@@ -2024,7 +2495,7 @@ def audit_prose_file(
                                 "message": f"Prefer Chinese 'X 倍' with explicit baseline over unary '{m_nx.group(0)}' shorthand in formal Chinese academic prose.",
                             }
                         )
-                    elif eff_profile == "showcase_zh" and not _BASELINE_ANCHOR_RE.search(s):
+                    elif eff_profile == "showcase_zh" and hz > 0 and not _BASELINE_ANCHOR_RE.search(s):
                         issues.append(
                             {
                                 "severity": "WARN",
@@ -2344,6 +2815,46 @@ def _flatten_visible_strings(values: list[object]) -> list[str]:
     return out
 
 
+def _single_axis_kind(expr: ast.AST, env: dict[str, list[object]]) -> str | None:
+    """Return 'xaxis', 'yaxis', or 'zaxis' when `expr` resolves to a single Matplotlib Axis object."""
+    axis_attr_map = {
+        "xaxis": "xaxis",
+        "yaxis": "yaxis",
+        "zaxis": "zaxis",
+        "w_xaxis": "xaxis",
+        "w_yaxis": "yaxis",
+        "w_zaxis": "zaxis",
+    }
+    if isinstance(expr, ast.Attribute):
+        if expr.attr in axis_attr_map:
+            return axis_attr_map[expr.attr]
+        if isinstance(expr.value, ast.Name) and expr.value.id == "self":
+            kinds = env.get(f"__axis_kind__self.{expr.attr}", [])
+            return str(kinds[0]) if len(kinds) == 1 and isinstance(kinds[0], str) else None
+    elif isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute):
+        getter_map = {"get_xaxis": "xaxis", "get_yaxis": "yaxis", "get_zaxis": "zaxis"}
+        if expr.func.attr in getter_map:
+            return getter_map[expr.func.attr]
+    elif isinstance(expr, ast.Name):
+        kinds = env.get(f"__axis_kind__{expr.id}", [])
+        return str(kinds[0]) if len(kinds) == 1 and isinstance(kinds[0], str) else None
+    return None
+
+
+def _single_axis_seq_kind(expr: ast.AST, env: dict[str, list[object]]) -> str | None:
+    """Return homogeneous single-axis kind when `expr` is a tuple/list/comprehension/variable of single-axis objects."""
+    if isinstance(expr, (ast.List, ast.Tuple)) and expr.elts:
+        elt_kinds = {_single_axis_kind(e, env) for e in expr.elts}
+        if len(elt_kinds) == 1 and None not in elt_kinds:
+            return next(iter(elt_kinds))
+    elif isinstance(expr, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+        return _single_axis_kind(expr.elt, env)
+    elif isinstance(expr, ast.Name):
+        kinds = env.get(f"__axis_seq_kind__{expr.id}", [])
+        return str(kinds[0]) if len(kinds) == 1 and isinstance(kinds[0], str) else None
+    return None
+
+
 class _PlotASTAuditor:
     def __init__(self, file_rel: str, scope: str, banned_plot_labels: list[str]) -> None:
         self.file_rel = file_rel
@@ -2352,6 +2863,21 @@ class _PlotASTAuditor:
         self.issues: list[dict[str, object]] = []
         self.checked_calls = 0
 
+    def _update_axis_binding(self, tgt: ast.AST, value_expr: ast.AST, env: dict[str, list[object]]) -> None:
+        kind = _single_axis_kind(value_expr, env)
+        seq_kind = _single_axis_seq_kind(value_expr, env)
+        if isinstance(tgt, ast.Name):
+            env.pop(f"__axis_kind__{tgt.id}", None)
+            env.pop(f"__axis_seq_kind__{tgt.id}", None)
+            if kind is not None:
+                env[f"__axis_kind__{tgt.id}"] = [kind]
+            if seq_kind is not None:
+                env[f"__axis_seq_kind__{tgt.id}"] = [seq_kind]
+        elif isinstance(tgt, ast.Attribute) and isinstance(tgt.value, ast.Name) and tgt.value.id == "self":
+            env.pop(f"__axis_kind__self.{tgt.attr}", None)
+            if kind is not None:
+                env[f"__axis_kind__self.{tgt.attr}"] = [kind]
+
     def walk_block(self, stmts: list[ast.stmt], env: dict[str, list[object]]) -> None:
         for stmt in stmts:
             if isinstance(stmt, ast.Assign):
@@ -2359,6 +2885,7 @@ class _PlotASTAuditor:
                 vals = _eval_ast_expr(stmt.value, env, struct_hits)
                 for tgt in stmt.targets:
                     _bind_target(tgt, vals, env)
+                    self._update_axis_binding(tgt, stmt.value, env)
                     if isinstance(tgt, ast.Name):
                         env.pop(f"__struct__{tgt.id}", None)
                         if struct_hits:
@@ -2368,6 +2895,7 @@ class _PlotASTAuditor:
                 struct_hits = []
                 vals = _eval_ast_expr(stmt.value, env, struct_hits)
                 _bind_target(stmt.target, vals, env)
+                self._update_axis_binding(stmt.target, stmt.value, env)
                 if isinstance(stmt.target, ast.Name):
                     env.pop(f"__struct__{stmt.target.id}", None)
                     if struct_hits:
@@ -2379,6 +2907,8 @@ class _PlotASTAuditor:
                 vals = _eval_ast_expr(aug_expr, env, struct_hits)
                 _bind_target(stmt.target, vals, env)
                 if isinstance(stmt.target, ast.Name):
+                    env.pop(f"__axis_kind__{stmt.target.id}", None)
+                    env.pop(f"__axis_seq_kind__{stmt.target.id}", None)
                     env.pop(f"__struct__{stmt.target.id}", None)
                     if struct_hits:
                         env[f"__struct__{stmt.target.id}"] = list(struct_hits)
@@ -2389,14 +2919,24 @@ class _PlotASTAuditor:
                 self.walk_block(stmt.orelse, dict(env))
             elif isinstance(stmt, ast.For):
                 self.inspect_subcalls(stmt.iter, env)
+                iter_axis_kind = _single_axis_seq_kind(stmt.iter, env)
                 elems = _collect_iterable_elements(stmt.iter, env)
                 if elems:
                     for elem in elems[:12]:
                         iter_env = dict(env)
                         _bind_target(stmt.target, [elem], iter_env)
+                        if isinstance(stmt.target, ast.Name):
+                            iter_env.pop(f"__axis_kind__{stmt.target.id}", None)
+                            if iter_axis_kind is not None:
+                                iter_env[f"__axis_kind__{stmt.target.id}"] = [iter_axis_kind]
                         self.walk_block(stmt.body, iter_env)
                 else:
-                    self.walk_block(stmt.body, dict(env))
+                    iter_env = dict(env)
+                    if isinstance(stmt.target, ast.Name):
+                        iter_env.pop(f"__axis_kind__{stmt.target.id}", None)
+                        if iter_axis_kind is not None:
+                            iter_env[f"__axis_kind__{stmt.target.id}"] = [iter_axis_kind]
+                    self.walk_block(stmt.body, iter_env)
                 self.walk_block(stmt.orelse, env)
             elif isinstance(stmt, ast.ClassDef):
                 cls_env = dict(env)
@@ -2409,6 +2949,7 @@ class _PlotASTAuditor:
                                 for tgt in sub.targets:
                                     if isinstance(tgt, ast.Attribute) and isinstance(tgt.value, ast.Name) and tgt.value.id == "self":
                                         _bind_target(tgt, vals, cls_env)
+                                        self._update_axis_binding(tgt, sub.value, cls_env)
                 self.walk_block(stmt.body, cls_env)
             elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 fn_env = dict(env)
@@ -2416,6 +2957,8 @@ class _PlotASTAuditor:
                 for arg in (*stmt.args.posonlyargs, *stmt.args.args, *stmt.args.kwonlyargs):
                     fn_env.pop(arg.arg, None)
                     fn_env.pop(f"__struct__{arg.arg}", None)
+                    fn_env.pop(f"__axis_kind__{arg.arg}", None)
+                    fn_env.pop(f"__axis_seq_kind__{arg.arg}", None)
                 self.walk_block(stmt.body, fn_env)
             elif isinstance(stmt, (ast.If, ast.With, ast.AsyncWith)):
                 if isinstance(stmt, ast.If):
@@ -2468,10 +3011,14 @@ class _PlotASTAuditor:
             )
 
         for val in _flatten_visible_strings(vals):
-            clean_val = val.replace("〖EXPR〗", "0")
-            for inv in check_universal_invariants(clean_val, lineno, self.file_rel):
+            for inv in check_universal_invariants(val, lineno, self.file_rel):
                 if inv not in self.issues:
                     self.issues.append(inv)
+            if "〖EXPR〗" in val:
+                slot_probe = val.replace("〖EXPR〗", "10")
+                for inv in check_universal_invariants(slot_probe, lineno, self.file_rel):
+                    if inv["rule"] in {"double_negative_direction", "incomplete_2d_unit"} and inv not in self.issues:
+                        self.issues.append(inv)
             if self.enforce_pack:
                 for bad in self.banned_plot_labels:
                     if bad.lower() in val.lower():
@@ -2522,16 +3069,39 @@ class _PlotASTAuditor:
                         }
                     )
 
-        # 2. `grid()` missing explicit `axis=` (unless turning grid off via `grid(False)` or `visible=False`)
+        # 2. `grid()` missing explicit `axis=` (unless turning grid off via `grid(False)` / `visible=False`,
+        #    calling on a single-axis `ax.xaxis.grid(...)` / `ax.yaxis.grid(...)` / `ax.zaxis.grid(...)` object,
+        #    or passing explicit single-axis 3rd positional arg `ax.grid(True, 'major', 'y')`)
         if func_name == "grid":
             turning_off = False
-            if node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value is False:
-                turning_off = True
-            for kw in node.keywords:
-                if kw.arg in {"visible", "b"} and isinstance(kw.value, ast.Constant) and kw.value.value is False:
+            if node.args:
+                arg0_vals = _eval_ast_expr(node.args[0], env)
+                if arg0_vals and all(v is False for v in arg0_vals):
                     turning_off = True
-            has_axis_kw = any(kw.arg == "axis" for kw in node.keywords)
-            if not turning_off and not has_axis_kw:
+            for kw in node.keywords:
+                if kw.arg in {"visible", "b"}:
+                    kw_v = _eval_ast_expr(kw.value, env)
+                    if kw_v and all(v is False for v in kw_v):
+                        turning_off = True
+            on_single_axis_obj = (
+                isinstance(node.func, ast.Attribute) and _single_axis_kind(node.func.value, env) is not None
+            )
+            has_pos_single_axis = False
+            if len(node.args) >= 3:
+                pos_axis_vals = _eval_ast_expr(node.args[2], env)
+                has_pos_single_axis = (
+                    (bool(pos_axis_vals) and all(v in {"x", "y", "z"} for v in pos_axis_vals))
+                    or (not pos_axis_vals and not isinstance(node.args[2], ast.Constant))
+                )
+            has_axis_kw = False
+            for kw in node.keywords:
+                if kw.arg == "axis":
+                    kw_axis_vals = _eval_ast_expr(kw.value, env)
+                    if (bool(kw_axis_vals) and all(v in {"x", "y", "z"} for v in kw_axis_vals)) or (
+                        not kw_axis_vals and not isinstance(kw.value, ast.Constant)
+                    ):
+                        has_axis_kw = True
+            if not turning_off and not on_single_axis_obj and not has_pos_single_axis and not has_axis_kw:
                 self.issues.append(
                     {
                         "severity": "FAIL",
@@ -2539,7 +3109,7 @@ class _PlotASTAuditor:
                         "file": self.file_rel,
                         "line": lineno,
                         "snippet": "grid()",
-                        "message": "Specify explicit 'axis=\"y\"' or 'axis=\"x\"' (or 'grid(False)') instead of enabling default dual-axis gridlines.",
+                        "message": "Specify explicit 'axis=\"y\"' or 'axis=\"x\"' (or 'ax.yaxis.grid(True)' / 'grid(False)') instead of enabling default dual-axis gridlines.",
                     }
                 )
 
@@ -2718,22 +3288,24 @@ def _audit_ppt_text_block(
     text: str,
     is_title: bool,
     is_notes: bool,
+    is_table_cell: bool = False,
     slide_no: int,
     line_no: int | None = None,
     file_rel: str,
     scope: str,
     automaton: CompiledTermAutomaton,
 ) -> tuple[list[dict[str, object]], int, int]:
-    """Audit a single slide title, visible body paragraph, or speaker-notes paragraph."""
+    """Audit a single slide title, visible body paragraph, table cell, or speaker-notes paragraph."""
     issues: list[dict[str, object]] = []
     enforce_pack = scope != "global"
     report_line = line_no if line_no is not None else slide_no
     pval_count = len(_PPT_PVAL_RE.findall(text)) if not is_notes else 0
 
     sanitized_text = sanitize_inline_markdown(text)
-    if not is_notes:
+    if not is_notes and not is_table_cell:
         stripped_for_nums = _SLIDE_LEADING_ORDINAL_RE.sub("", sanitized_text)
-        num_count = _count_metric_numbers(stripped_for_nums)
+        item_sents = _split_prose_sentences(re.sub(r"\*\*|`", "", stripped_for_nums), "ppt_zh")
+        num_count = max((_count_metric_numbers(s) for s in item_sents), default=0)
     else:
         num_count = 0
 
@@ -2857,19 +3429,19 @@ def _audit_ppt_text_block(
                     "message": f"Slide {slide_no} leaks target submission venue or APC ('{m_va.group(0)}').",
                 }
             )
-        for m_sr in _SLIDE_REF_RE.finditer(sanitized_text):
+        for m_sr in _PPT_SLIDE_CALLOUT_WARN_RE.finditer(sanitized_text):
             tok = (m_sr.group(1) or m_sr.group(2) or m_sr.group(0)).strip()
             ptok = re.search(r"P\d+", tok)
             if ptok and ptok.group(0) in _EXEMPT_QUANTILES:
                 continue
             issues.append(
                 {
-                    "severity": "FAIL",
+                    "severity": "WARN",
                     "rule": "inline_slide_ref_leak",
                     "file": file_rel,
                     "line": report_line,
                     "snippet": m_sr.group(0),
-                    "message": f"Slide {slide_no} hardcodes raw slide number '{m_sr.group(0)}' inside text/notes.",
+                    "message": f"Slide {slide_no} uses hardcoded oral slide callout '{m_sr.group(0)}' (advisory: verify numbering if slides are reordered).",
                 }
             )
         for m_sp in _CROSS_CHAPTER_SPOILER_RE.finditer(sanitized_text):
@@ -2897,7 +3469,8 @@ def audit_pptx_archive(
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     issues: list[dict[str, object]] = []
     slides_audited = 0
-    max_slide_nums = int((rhythm_cfg or {}).get("max_numbers_per_slide", 6))
+    cfg_map = rhythm_cfg or {}
+    max_slide_nums = int(cfg_map.get("max_numbers_per_slide_sentence", cfg_map.get("max_numbers_per_slide", 6)))
 
     try:
         zf_ctx = zipfile.ZipFile(path, "r")
@@ -2939,9 +3512,14 @@ def audit_pptx_archive(
                 visible_pvals = 0
                 visible_nums = 0
 
-                def _inspect_tx_container(container: ET.Element, *, is_title: bool) -> tuple[int, int]:
+                def _inspect_tx_container(
+                    container: ET.Element,
+                    *,
+                    is_title: bool,
+                    is_table_cell: bool = False,
+                ) -> tuple[int, int]:
                     pvals_here = 0
-                    nums_here = 0
+                    max_nums_here = 0
                     for t_elem in container.findall(".//a:t", _OOXML_NS):
                         t_val = t_elem.text or ""
                         if "\n" in t_val or "\r" in t_val or "`" in t_val:
@@ -2984,6 +3562,7 @@ def audit_pptx_archive(
                             text=p_text,
                             is_title=is_title,
                             is_notes=False,
+                            is_table_cell=is_table_cell,
                             slide_no=slide_no,
                             file_rel=file_rel,
                             scope=scope,
@@ -2991,8 +3570,9 @@ def audit_pptx_archive(
                         )
                         issues.extend(blk_issues)
                         pvals_here += pcnt
-                        nums_here += ncnt
-                    return pvals_here, nums_here
+                        if ncnt > max_nums_here:
+                            max_nums_here = ncnt
+                    return pvals_here, max_nums_here
 
                 # 1. Shapes & `<p:graphicFrame>` table cells (`<a:tbl>//<a:tc>`) visible `<a:t>` inspection
                 for sp in sroot.findall(".//p:sp", _OOXML_NS):
@@ -3018,14 +3598,14 @@ def audit_pptx_archive(
                                     "message": f"Slide {slide_no} shape alt-text leaks workshop shorthand '{m_wj.group(0)}'.",
                                 }
                             )
-                    sp_pvals, sp_nums = _inspect_tx_container(sp, is_title=is_title)
+                    sp_pvals, sp_max_nums = _inspect_tx_container(sp, is_title=is_title)
                     visible_pvals += sp_pvals
-                    visible_nums += sp_nums
+                    if sp_max_nums > visible_nums:
+                        visible_nums = sp_max_nums
 
                 for tc in sroot.findall(".//p:graphicFrame//a:tbl//a:tc", _OOXML_NS):
-                    tc_pvals, tc_nums = _inspect_tx_container(tc, is_title=False)
+                    tc_pvals, _ = _inspect_tx_container(tc, is_title=False, is_table_cell=True)
                     visible_pvals += tc_pvals
-                    visible_nums += tc_nums
 
                 if visible_pvals > 2:
                     issues.append(
@@ -3045,10 +3625,10 @@ def audit_pptx_archive(
                             "rule": "excessive_number_density",
                             "file": file_rel,
                             "line": slide_no,
-                            "snippet": f"numbers={visible_nums}",
+                            "snippet": f"max_sentence_numbers={visible_nums}",
                             "message": (
-                                f"Slide {slide_no} packs {visible_nums} visible core numeric tokens (cap: {max_slide_nums}); "
-                                "keep headline numbers concise on screen and move detailed breakdowns to speaker notes or backup slides."
+                                f"Slide {slide_no} single sentence/bullet packs {visible_nums} core numeric tokens "
+                                f"(per-sentence cap: {max_slide_nums}); split dense clauses or move breakdowns to tables/notes."
                             ),
                         }
                     )
@@ -3248,7 +3828,8 @@ def audit_ppt_markdown_script(
     raw_lines = raw.splitlines()
     frontmatter_end_line = _detect_yaml_frontmatter_end_line(raw_lines)
     issues: list[dict[str, object]] = []
-    max_slide_nums = int((rhythm_cfg or {}).get("max_numbers_per_slide", 6))
+    cfg_map = rhythm_cfg or {}
+    max_slide_nums = int(cfg_map.get("max_numbers_per_slide_sentence", cfg_map.get("max_numbers_per_slide", 6)))
     slide_no = 1
     slide_start_line = frontmatter_end_line + 1
     has_slide_content = False
@@ -3278,10 +3859,10 @@ def audit_ppt_markdown_script(
                     "rule": "excessive_number_density",
                     "file": file_rel,
                     "line": slide_start_line,
-                    "snippet": f"numbers={visible_nums}",
+                    "snippet": f"max_sentence_numbers={visible_nums}",
                     "message": (
-                        f"Slide {slide_no} packs {visible_nums} visible core numeric tokens (cap: {max_slide_nums}); "
-                        "keep headline numbers concise on screen and move detailed breakdowns to speaker notes or backup slides."
+                        f"Slide {slide_no} single sentence/bullet packs {visible_nums} core numeric tokens "
+                        f"(per-sentence cap: {max_slide_nums}); split dense clauses or move breakdowns to tables/notes."
                     ),
                 }
             )
@@ -3325,6 +3906,8 @@ def audit_ppt_markdown_script(
 
         s = line.strip()
         if not s:
+            continue
+        if _TABLE_SEP_RE.match(s):
             continue
         if s == "---":
             if has_slide_content:
@@ -3382,10 +3965,12 @@ def audit_ppt_markdown_script(
             if not content:
                 continue
 
+        is_md_table_row = s.startswith("|") and s.endswith("|")
         blk_issues, pcnt, ncnt = _audit_ppt_text_block(
             text=content,
             is_title=is_title,
             is_notes=is_notes,
+            is_table_cell=is_md_table_row,
             slide_no=slide_no,
             line_no=idx,
             file_rel=file_rel,
@@ -3394,7 +3979,8 @@ def audit_ppt_markdown_script(
         )
         issues.extend(blk_issues)
         visible_pvals += pcnt
-        visible_nums += ncnt
+        if ncnt > visible_nums:
+            visible_nums = ncnt
 
     _flush_slide_aggregates()
     has_post_frontmatter_text = any(l.strip() for l in raw_lines[frontmatter_end_line:])
@@ -3418,7 +4004,7 @@ def collect_target_files(target: Path, profile: str) -> list[Path]:
         want_exts = {".md"}
 
     skip_names = (
-        SKIP_LEDGER_NAMES - {"README.md"}
+        SKIP_LEDGER_NAMES - {"README.md", "README_ZH.md"}
         if profile in {"showcase_zh", "resume_brief"}
         else SKIP_LEDGER_NAMES
     )

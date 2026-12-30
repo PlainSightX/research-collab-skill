@@ -28,7 +28,7 @@
   "metrology_and_rounding": {
     "rounding_anchor": "Match spatial grid spacing and standard error SE (no single-digit km precision on coarse grids; integer percentages when N < 100 per SAMPL; report resampling discrete floors as p < 0.001).",
     "max_numbers_per_sentence": 10,
-    "max_numbers_per_slide": 6
+    "max_numbers_per_slide_sentence": 6
   },
   "sentence_rhythm_zh": {
     "target_mean_hanzi": [38, 82],

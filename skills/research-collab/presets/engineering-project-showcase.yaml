@@ -32,7 +32,7 @@
     "rounding_anchor": "Match multi-run load variance; bind every reported number to the specific connection-pool, I/O, PCIe, or tail-latency bottleneck it resolves.",
     "max_numbers_per_sentence": 10,
     "max_numbers_per_resume_bullet": 6,
-    "max_numbers_per_slide": 6
+    "max_numbers_per_slide_sentence": 6
   },
   "sentence_rhythm_zh": {
     "target_mean_hanzi": [35, 78],
