@@ -1246,3 +1246,321 @@ def test_public_tree_hygiene_and_external_root(tmp_path: Path) -> None:
     (ext_dir / "clean.md").write_text("Clean textbook benchmark note.\n", encoding="utf-8")
     rc_ext = run_cli(str(PUBLIC_CHECK_SCRIPT), "--root", str(ext_dir))
     assert rc_ext.returncode == 0, rc_ext.stderr
+
+
+def make_minimal_bmp(width: int, height: int) -> bytes:
+    file_hdr = b"BM" + struct.pack("<IHHI", 54, 0, 0, 54)
+    dib_hdr = struct.pack("<IiiHHIIiiII", 40, width, -height, 1, 24, 0, 0, 2835, 2835, 0, 0)
+    return file_hdr + dib_hdr
+
+
+def make_minimal_webp_vp8x(width: int, height: int) -> bytes:
+    w_m1 = (width - 1).to_bytes(3, "little")
+    h_m1 = (height - 1).to_bytes(3, "little")
+    vp8x = b"VP8X" + struct.pack("<I", 10) + b"\x00\x00\x00\x00" + w_m1 + h_m1
+    return b"RIFF" + struct.pack("<I", 4 + len(vp8x)) + b"WEBP" + vp8x
+
+
+def test_cjk_morpheme_preservation_and_nested_latex_headings(tmp_path: Path) -> None:
+    ex_dir = tmp_path / "exemplars_adv"
+    out_dir = tmp_path / "rc_out"
+    ex_dir.mkdir()
+
+    (ex_dir / "chapter.tex").write_text(
+        "\\chapter{涡度收支与\\texorpdfstring{$Q_1$}{Q1}热源}\n\n"
+        "前期土壤饱和度调控地表潜热通量，陆地掩膜与地形校正在非对称响应中决定在线推理服务延迟。\\\\% row break comment {\n\n"
+        "饱和水汽压配合地表潜热通量及土壤饱和度共同影响在线推理服务与非对称响应的自由度估计。\n",
+        encoding="utf-8",
+    )
+    rc = run_cli(str(EXEMPLAR_SCRIPT), "ingest", "--input-dir", str(ex_dir), "--output-dir", str(out_dir))
+    assert rc.returncode == 0, rc.stderr
+
+    dna_bytes = (out_dir / "style_dna.md").read_bytes()
+    assert len(dna_bytes) < 3072
+
+    ledger = json.loads((out_dir / "terminology_ledger.json").read_text(encoding="utf-8"))
+    pterms = set(ledger["protected_terms"])
+    assert {"地表潜热通量", "在线推理服务", "土壤饱和度", "非对称响应"} <= pterms
+    assert not any(bad in pterms for bad in ("表潜热通量", "线推理服务", "土壤饱", "称响应")), pterms
+
+    slices = [json.loads(l) for l in (out_dir / "exemplar_slices.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert slices[0]["heading"] == "涡度收支与\\texorpdfstring{$Q_1$}{Q1}热源"
+
+
+def test_prose_and_latex_edge_cases_numbered_sections_citations_and_readme(tmp_path: Path) -> None:
+    # 1. Numbered Markdown sections, single-author Chinese narrative citation, large N, ASCII s-1, cross-clause %/pp
+    clean_ms = tmp_path / "numbered_clean.md"
+    clean_ms.write_text(
+        "# 1 引言\n\n"
+        "在大规模观测集（$N = 10^4$，验证子集 N = 12,000，重抽样本 N = 1.5 × 10^4）上阳性率为 92.4%，"
+        "当谐波模态阶数 $n = 3$ 时方差贡献为 34.6%。近地面动量协方差约为 2 × 5 m s-1（等价 2 × 5 m s−1），"
+        "差值满足 10 - 0.0 = 10。演化特征与王五 (2021) 的铁塔观测一致，并在并发区间 [1, 16] req/s 下复现了经典结果 [1]。"
+        "缓存命中率由 80% 升至 90%（提升 10 个百分点），同时尾延迟下降 10%。\n\n"
+        "## 2 方法\n\n"
+        "- **掩膜定义**：在 0.0 s 初始时刻统一剔除地形以下无效格点。\n"
+        "- 0.0 s 时刻完成冷启动采样对齐。\n\n"
+        "## 附录A\n\n"
+        "- 补充诊断条目不计入正文列表违规。\n\n"
+        "## 6 参考文献\n\n"
+        "[1] Smith, J., & Lee, A. (2020). Nocturnal inversion erosion. Boundary-Layer Meteorol., 175, 45-68.\n"
+        "- 王五, 2021: 冬季晴夜近地面逆温层铁塔观测. 大气科学, 45, 100-112.\n",
+        encoding="utf-8",
+    )
+    rep_ms = tmp_path / "rep_ms.json"
+    rc_ms = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(clean_ms),
+        "--output",
+        str(rep_ms),
+        "--strict",
+    )
+    assert rc_ms.returncode == 0, rep_ms.read_text(encoding="utf-8")
+    ms_payload = json.loads(rep_ms.read_text(encoding="utf-8"))
+    assert ms_payload["fail_count"] == 0 and ms_payload["warn_count"] == 0
+
+    # Missing single-author Chinese narrative citation must trigger `citation_missing_in_references`
+    miss_zh = tmp_path / "miss_zh.md"
+    miss_zh.write_text(
+        "# 结果\n\n王五 (2021) 指出近地面逆温层在弱风夜显著增强。\n\n## 参考文献\n\n- 李四, 2019: 其他观测. 大气科学, 43, 1-10.\n",
+        encoding="utf-8",
+    )
+    rep_mz = tmp_path / "rep_mz.json"
+    rc_mz = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(miss_zh),
+        "--output",
+        str(rep_mz),
+        "--strict",
+    )
+    assert rc_mz.returncode == 1
+    assert {i["rule"] for i in json.loads(rep_mz.read_text(encoding="utf-8"))["issues"]} == {
+        "citation_missing_in_references",
+        "uncited_reference_entry",
+    }
+
+    # 2. `showcase_zh` directory audit must discover flagship `README.md` (and workspace `protected_terms` mask workshop tokens)
+    sc_repo = tmp_path / "flagship_repo"
+    (sc_repo / ".research-collab").mkdir(parents=True)
+    (sc_repo / ".research-collab" / "profile.yaml").write_text(
+        json.dumps({"preset": "engineering-project-showcase", "protected_terms": ["Stage 2"]}),
+        encoding="utf-8",
+    )
+    (sc_repo / "README.md").write_text("Stage 2 火箭助推器遥测网关闭环赋能了实时解码。\n", encoding="utf-8")
+    rep_sc = tmp_path / "rep_sc.json"
+    rc_sc = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--scope",
+        "project",
+        "--target",
+        str(sc_repo),
+        "--output",
+        str(rep_sc),
+        "--strict",
+    )
+    assert rc_sc.returncode == 1
+    sc_data = json.loads(rep_sc.read_text(encoding="utf-8"))
+    assert sc_data["files_audited"] == 1
+    # `Stage 2` is protected by workspace profile.yaml, while `闭环赋能` in README.md is caught!
+    assert [i["rule"] for i in sc_data["issues"]] == ["banned_domain_calque"]
+
+    # 3. English LaTeX `\section{Data and Methods}`, `\caption{Fig. 1 shows...}`, `\nocite{*}`, and `\\\\%` comment
+    (tmp_path / "clean_refs.bib").write_text(
+        "@article{smith2020,\n  author={Smith, J.},\n  year={2020}\n}\n",
+        encoding="utf-8",
+    )
+    clean_tex = tmp_path / "clean_paper.tex"
+    clean_tex.write_text(
+        "\\section{Data and Methods}\n"
+        "Table 1 lists the reanalysis datasets and filter windows.\n"
+        "\\begin{figure}\n"
+        "\\caption{Fig. 1 shows the experimental domain.}\n"
+        "\\end{figure}\n"
+        "a = 1 \\\\% row break followed by comment with { brace\n"
+        "\\nocite{*}\n"
+        "\\bibliography{clean_refs}\n",
+        encoding="utf-8",
+    )
+    rep_ctex = tmp_path / "rep_ctex.json"
+    rc_ctex = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_en_tex",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(clean_tex),
+        "--output",
+        str(rep_ctex),
+        "--strict",
+    )
+    assert rc_ctex.returncode == 0, rep_ctex.read_text(encoding="utf-8")
+    ctex_data = json.loads(rep_ctex.read_text(encoding="utf-8"))
+    assert ctex_data["fail_count"] == 0 and ctex_data["warn_count"] == 0
+
+
+def test_plot_py_advanced_ast_and_pptx_table_group_bmp_webp(tmp_path: Path) -> None:
+    # 1. Advanced plot_py AST: `plt.title`, `AugAssign (+=)`, `zip` + `%`, `ListComp` ticklabels, propagated & cleared `__struct__`
+    adv_py = tmp_path / "adv_plot.py"
+    adv_py.write_text(
+        "import matplotlib.pyplot as plt\n"
+        "def draw(ax, lo, hi, pval):\n"
+        "    plt.title(f'Box-mean ({-lo:.1f} to {-hi:.1f}, p = {pval:.4f})')\n"
+        "    lbl = 'Valid '\n"
+        "    lbl += 'Sub-box'\n"
+        "    plt.ylabel(lbl)\n"
+        "    for a, b in zip([1.5], [3.0]):\n"
+        "        ax.set_xlabel('Range %.1f to %.1f' % (-a, -b))\n"
+        "    ax.set_xticklabels([f'Stage {i}' for i in [1, 2]])\n"
+        "    sub = f'p = {pval:.4f}'\n"
+        "    full = f'Result ({sub})'\n"
+        "    ax.set_ylabel(full)\n"
+        "    t = f'Draft p = {pval:.4f}'\n"
+        "    t = 'Clean final title'\n"
+        "    ax.set_title(t)\n",
+        encoding="utf-8",
+    )
+    rep_py = tmp_path / "rep_adv_py.json"
+    rc_py = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "plot_py",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(adv_py),
+        "--output",
+        str(rep_py),
+        "--strict",
+    )
+    assert rc_py.returncode == 1
+    py_issues = json.loads(rep_py.read_text(encoding="utf-8"))["issues"]
+    flagged_lines = {i["line"] for i in py_issues}
+    assert {3, 6, 8, 9, 12} <= flagged_lines
+    assert 15 not in flagged_lines
+
+    # 2. Multi-line speaker notes in Markdown `ppt_zh` must remain in notes mode across lines
+    md_slides = tmp_path / "notes_multiline.md"
+    md_slides.write_text(
+        "# 一、系统隔离边界 -- 双容器影子回放拦截隐式回归\n"
+        "- 稳态并发下派发耗时下降约 62%\n\n"
+        "备注：\n"
+        "这里补充说明定量细节：子样本占 68.42%，第一组（p = 0.02）、第二组（p = 0.03）与第三组（p = 0.04）。\n",
+        encoding="utf-8",
+    )
+    rep_mds = tmp_path / "rep_mds.json"
+    rc_mds = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "ppt_zh",
+        "--preset",
+        "engineering-project-showcase",
+        "--target",
+        str(md_slides),
+        "--output",
+        str(rep_mds),
+        "--strict",
+    )
+    assert rc_mds.returncode == 0, rep_mds.read_text(encoding="utf-8")
+
+    # 3. OOXML `.pptx` table cells (`<a:tbl>`), `<p:grpSp>` stretched BMP, stretched WebP, and missing `presentation.xml`
+    pptx_adv = tmp_path / "table_grp_bmp_webp.pptx"
+    with zipfile.ZipFile(pptx_adv, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "ppt/presentation.xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            '<p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>',
+        )
+        zf.writestr(
+            "ppt/_rels/presentation.xml.rels",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>'
+            "</Relationships>",
+        )
+        zf.writestr("ppt/media/grp.bmp", make_minimal_bmp(100, 100))
+        zf.writestr("ppt/media/wide.webp", make_minimal_webp_vp8x(200, 100))
+        zf.writestr(
+            "ppt/slides/_rels/slide1.xml.rels",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rGrpBmp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/grp.bmp"/>'
+            '<Relationship Id="rWebp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/wide.webp"/>'
+            "</Relationships>",
+        )
+        zf.writestr(
+            "ppt/slides/slide1.xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            "<p:cSld><p:spTree>"
+            '<p:graphicFrame><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">'
+            "<a:tbl><a:tr><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>闭环赋能占比 68.42%</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl>"
+            "</a:graphicData></a:graphic></p:graphicFrame>"
+            "<p:grpSp>"
+            '<p:nvGrpSpPr><p:cNvPr id="70" name="Group 1"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+            '<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2000000" cy="1000000"/>'
+            '<a:chOff x="0" y="0"/><a:chExt cx="1000000" cy="1000000"/></a:xfrm></p:grpSpPr>'
+            '<p:pic><p:nvPicPr><p:cNvPr id="71" name="PicInGrp"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>'
+            '<p:blipFill><a:blip r:embed="rGrpBmp"/></p:blipFill>'
+            '<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000000" cy="1000000"/></a:xfrm></p:spPr>'
+            "</p:pic></p:grpSp>"
+            '<p:pic><p:nvPicPr><p:cNvPr id="72" name="WebpPic"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>'
+            '<p:blipFill><a:blip r:embed="rWebp"/></p:blipFill>'
+            '<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000000" cy="1000000"/></a:xfrm></p:spPr>'
+            "</p:pic>"
+            "</p:spTree></p:cSld></p:sld>",
+        )
+
+    rep_adv_ppt = tmp_path / "rep_adv_ppt.json"
+    rc_adv_ppt = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "ppt_zh",
+        "--preset",
+        "engineering-project-showcase",
+        "--target",
+        str(pptx_adv),
+        "--output",
+        str(rep_adv_ppt),
+        "--strict",
+    )
+    assert rc_adv_ppt.returncode == 1
+    ppt_issues = json.loads(rep_adv_ppt.read_text(encoding="utf-8"))["issues"]
+    assert {i["rule"] for i in ppt_issues} == {
+        "banned_domain_calque",
+        "slide_percentage_overprecision",
+        "slide_bitmap_aspect_ratio_distortion",
+    }
+    assert sum(1 for i in ppt_issues if i["rule"] == "slide_bitmap_aspect_ratio_distortion") == 2
+
+    empty_zip = tmp_path / "no_presentation.pptx"
+    with zipfile.ZipFile(empty_zip, "w") as zf:
+        zf.writestr("dummy.txt", "placeholder")
+    rep_ez = tmp_path / "rep_ez.json"
+    rc_ez = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "ppt_zh",
+        "--target",
+        str(empty_zip),
+        "--output",
+        str(rep_ez),
+        "--strict",
+    )
+    assert rc_ez.returncode == 1
+    assert json.loads(rep_ez.read_text(encoding="utf-8"))["issues"][0]["rule"] == "invalid_pptx_archive"

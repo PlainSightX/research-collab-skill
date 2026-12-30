@@ -71,9 +71,10 @@ _NEG_RANGE_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
-# [BUG-1 FIX] Exact negative-zero boundary regex: never backtracks onto negative decimals in (-1, 0) like -0.64 or -0.05
+# [BUG-1 FIX] Exact negative-zero boundary regex: never backtracks onto negative decimals in (-1, 0) like -0.64 or -0.05,
+# and never misfires on Markdown list bullets (`- 0.0 s`) or binary subtraction (`10 - 0.0`).
 _NEG_ZERO_RE = re.compile(
-    r"(?<![A-Za-z0-9._])[−-]\s*0\.0+(?![\d.])|(?<![A-Za-z0-9._])[−-]0(?=%|\\%|°|℃|(?:[,\s;；。！？!）)\]]|$))"
+    r"(?<![A-Za-z0-9._−-])[−-]0\.0+(?![\d.])|(?<![A-Za-z0-9._−-])[−-]0(?=%|\\%|°|℃|(?:[,\s;；。！？!）)\]]|$))"
 )
 
 # [BUG-4 FIX] Case-aware resampling discrete floor p-value regex paired with analytic-test context check
@@ -102,7 +103,7 @@ _REDUP_ZH_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 # [BUG-3 FIX] Pure linear spatial length units only (`km|mm|cm|m`) with derived-unit/exponent negative lookahead
 _INCOMPLETE_2D_UNIT_RE = re.compile(
     r"(?<![A-Za-z0-9_])(\d[\d,]*(?:\.\d+)?)\s*[×x]\s*(\d[\d,]*(?:\.\d+)?)\s*(km|mm|cm|m)"
-    r"(?![A-Za-z0-9_⁻⁺¹²³⁴⁵⁶⁷⁸⁹⁰^/·⋅]|\$\^|\s+[A-Za-zµμ]+\s*(?:[⁻⁺¹²³⁴⁵⁶⁷⁸⁹⁰^]|\$\^))"
+    r"(?![A-Za-z0-9_⁻⁺¹²³⁴⁵⁶⁷⁸⁹⁰^/·⋅]|\$\^|\s+[A-Za-zµμ]+\s*(?:[⁻⁺¹²³⁴⁵⁶⁷⁸⁹⁰^−+-]\d*|\$\^))"
 )
 
 # Directional double negation (`下降 -74%`) and redundant plus after upward verb (`上升 +15%`)
@@ -125,11 +126,21 @@ _PROP_DIFF_PCT_RE = re.compile(
 _PAIR_PCT_ARROW_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%\s*(?:→|->|至|到|降至|升至)\s*(\d+(?:\.\d+)?)\s*%")
 _PAIR_PCT_FROM_TO_RE = re.compile(r"(?:由|从)\s*(\d+(?:\.\d+)?)\s*%\s*(?:降至|升至|变为|到|至)\s*(\d+(?:\.\d+)?)\s*%")
 _CHANGE_PCT_RE = re.compile(
-    r"(?:下降|降低|减少|提升|提高|增加|上升|相差|高出|低出|改善)(?:仅|了|约|达)?\s*(\d+(?:\.\d+)?)\s*%"
+    r"(下降|降低|减少|回落|下滑|提升|提高|增加|上升|相差|高出|低出|改善)(?:仅|了|约|达)?\s*(\d+(?:\.\d+)?)\s*%"
 )
+_DOWNWARD_CHANGE_VERBS = frozenset({"下降", "降低", "减少", "回落", "下滑", "低出"})
+_UPWARD_CHANGE_VERBS = frozenset({"提升", "提高", "增加", "上升", "高出"})
+_EXPLICIT_PP_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:个百分点|pp\b)", flags=re.IGNORECASE)
 
-# Small-sample decimal percentage (SAMPL: N < 100 with decimal %)
-_SMALL_N_RE = re.compile(r"(?<![A-Za-z0-9_])[nN]\$?\s*=\s*(\d{1,2})(?!\d)")
+# Small-sample decimal percentage (SAMPL: N < 100 with decimal %), guarding against scientific notation / commas / non-sample indices
+_SMALL_N_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])([nN])\$?\s*=\s*(\d{1,2})(?![\d.,^]|(?:\s*\$?\s*[×x*·]\s*10\b)|[eE][+-−]?\d)"
+)
+_NON_SAMPLE_N_PREFIX_RE = re.compile(
+    r"(?:模态|阶数|波数|谐波|维数|自由度|滞后|步长|层数|线程|节点|副本|重试|队列|并发|"
+    r"degree|order|mode|harmonic|lag|step|layer|thread|node|replica|retry)\s*\$?\s*$",
+    flags=re.IGNORECASE,
+)
 _DECIMAL_PCT_RE = re.compile(r"\b\d+\.\d+\s*%")
 
 # Placeholders
@@ -203,9 +214,13 @@ _PPT_VENUE_APC_RE = re.compile(
 _PPT_PVAL_RE = re.compile(r"(?<![A-Za-z0-9_])[pP]\$?\s*[=<≤]\s*0\.\d+")
 _PPT_TWO_DEC_PCT_RE = re.compile(r"\b\d+\.\d{2,}\s*%")
 
-# [BUG-2 FIX] Fixed leading space typo `" set_label"` -> `"set_label"` and expanded Matplotlib visible text APIs
+# [BUG-2 FIX] Fixed leading space typo `" set_label"` -> `"set_label"` and expanded Matplotlib visible text APIs (including pyplot `plt.title/xlabel/ylabel`)
 _VISIBLE_PLOT_FUNCS = frozenset(
     {
+        "title",
+        "xlabel",
+        "ylabel",
+        "clabel",
         "set_title",
         "set_xlabel",
         "set_ylabel",
@@ -305,8 +320,81 @@ _NON_AUTHOR_ZH_SUFFIXES = (
     "热浪",
     "洪水",
     "台风",
+    "春季",
     "夏季",
+    "秋季",
     "冬季",
+    "期间",
+    "年度",
+    "年份",
+    "特征",
+    "速率",
+    "通量",
+    "梯度",
+    "分布",
+    "结构",
+    "变化",
+    "趋势",
+    "响应",
+    "机制",
+    "效应",
+    "强度",
+    "频率",
+    "幅度",
+    "振幅",
+    "相位",
+    "深度",
+    "高度",
+    "厚度",
+    "宽度",
+    "浓度",
+    "密度",
+    "温度",
+    "湿度",
+    "风速",
+    "降水",
+    "径流",
+    "延迟",
+    "吞吐",
+    "开销",
+    "性能",
+    "效率",
+    "精度",
+    "误差",
+    "指标",
+    "曲线",
+    "规律",
+    "关系",
+    "观测",
+    "模拟",
+    "试验",
+    "实验",
+    "推论",
+    "结论",
+)
+_NON_AUTHOR_ZH_EXACT = frozenset(
+    {
+        "本文",
+        "本章",
+        "本研究",
+        "该研究",
+        "前人",
+        "同期",
+        "早期",
+        "近期",
+        "上述",
+        "其中",
+        "例如",
+        "比如",
+        "截至",
+        "始于",
+        "更新",
+        "版本",
+    }
+)
+_LATEX_COMMENT_LINE_RE = re.compile(r"(?:^|(?<=[^\\]))(?:\\\\)*%.*$")
+_SEC_NUM_PREFIX_RE = re.compile(
+    r"^(?:第[一二三四五六七八九十百\d]+[章节部分篇]\s*|\d+(?:\.\d+)*[.、)\s]+|[一二三四五六七八九十]+[、.\s]+|\([一二三四五六七八九十\d]+\)\s*)"
 )
 
 _TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$")
@@ -349,10 +437,13 @@ class CompiledTermAutomaton:
             else None
         )
 
+    def mask_protected(self, text: str) -> str:
+        return self._prot_re.sub(PROT_TOKEN, text) if self._prot_re else text
+
     def scan_banned(self, text: str) -> list[tuple[str, str]]:
         if not self._banned_re:
             return []
-        masked = self._prot_re.sub(PROT_TOKEN, text) if self._prot_re else text
+        masked = self.mask_protected(text)
         hits: list[tuple[str, str]] = []
         # Single left-to-right non-overlapping longest-first pass prevents double-reporting
         # overlapping banned entries (e.g., '闭环赋能' emits 1 hit, never '闭环赋能' + '赋能').
@@ -568,20 +659,28 @@ def check_percent_vs_pp_confusion(line: str, line_no: int, file_rel: str) -> lis
             }
         )
 
-    pairs: list[tuple[float, float]] = []
-    for pat in (_PAIR_PCT_ARROW_RE, _PAIR_PCT_FROM_TO_RE):
-        for pm in pat.finditer(line):
-            pairs.append((float(pm.group(1)), float(pm.group(2))))
-
-    if pairs:
-        for cm in _CHANGE_PCT_RE.finditer(line):
-            delta_str = cm.group(1)
+    for sub_clause in re.split(r"[。！？!?；;\n]|[,，]\s*(?:同时|此外|而且|并且|另外|然而|但是|但)", line):
+        if _EXPLICIT_PP_RE.search(sub_clause):
+            continue
+        pairs: list[tuple[float, float]] = []
+        for pat in (_PAIR_PCT_ARROW_RE, _PAIR_PCT_FROM_TO_RE):
+            for pm in pat.finditer(sub_clause):
+                pairs.append((float(pm.group(1)), float(pm.group(2))))
+        if not pairs:
+            continue
+        for cm in _CHANGE_PCT_RE.finditer(sub_clause):
+            verb = cm.group(1)
+            delta_str = cm.group(2)
             delta = float(delta_str)
             decimals = len(delta_str.split(".")[1]) if "." in delta_str else 0
             tol = 0.55 * (10 ** (-decimals))
             rel_separation = 0.25 if decimals == 0 else max(1.5 * (10 ** (-decimals)), 2.0 * tol)
             for a, b in pairs:
                 if a <= 0:
+                    continue
+                if verb in _DOWNWARD_CHANGE_VERBS and not (b < a):
+                    continue
+                if verb in _UPWARD_CHANGE_VERBS and not (b > a):
                     continue
                 pp_diff = abs(a - b)
                 rel_diff = (pp_diff / a) * 100.0
@@ -659,22 +758,29 @@ def check_universal_invariants(line: str, line_no: int, file_rel: str) -> list[d
 
     # Small-sample decimal percentage check (SAMPL: N < 100)
     for clause in re.split(r"[。！？!?；;\n]", line):
-        n_match = _SMALL_N_RE.search(clause)
-        if n_match and 1 <= int(n_match.group(1)) < 100:
-            for dm in _DECIMAL_PCT_RE.finditer(clause):
-                issues.append(
-                    {
-                        "severity": "FAIL",
-                        "rule": "small_sample_decimal_percentage",
-                        "file": file_rel,
-                        "line": line_no,
-                        "snippet": dm.group(0),
-                        "message": (
-                            f"Sample size N={n_match.group(1)} (< 100) cannot support decimal percentage "
-                            f"'{dm.group(0)}' (SAMPL guideline: report integer percentage/pp)."
-                        ),
-                    }
-                )
+        for n_match in _SMALL_N_RE.finditer(clause):
+            n_sym = n_match.group(1)
+            n_val_str = n_match.group(2)
+            if n_sym == "n":
+                prefix_window = clause[max(0, n_match.start() - 16) : n_match.start()]
+                if _NON_SAMPLE_N_PREFIX_RE.search(prefix_window):
+                    continue
+            if 1 <= int(n_val_str) < 100:
+                for dm in _DECIMAL_PCT_RE.finditer(clause):
+                    issues.append(
+                        {
+                            "severity": "FAIL",
+                            "rule": "small_sample_decimal_percentage",
+                            "file": file_rel,
+                            "line": line_no,
+                            "snippet": dm.group(0),
+                            "message": (
+                                f"Sample size N={n_val_str} (< 100) cannot support decimal percentage "
+                                f"'{dm.group(0)}' (SAMPL guideline: report integer percentage/pp)."
+                            ),
+                        }
+                    )
+                break
 
     has_analytic_exact = bool(_ANALYTIC_EXACT_CONTEXT_RE.search(line))
     has_resampling = bool(_RESAMPLING_CONTEXT_RE.search(line))
@@ -736,6 +842,8 @@ def check_universal_invariants(line: str, line_no: int, file_rel: str) -> list[d
 
 def _is_valid_zh_author_token(token: str) -> bool:
     if not (2 <= len(token) <= 4):
+        return False
+    if token in _NON_AUTHOR_ZH_EXACT:
         return False
     if any(token.endswith(sfx) for sfx in _NON_AUTHOR_ZH_SUFFIXES):
         return False
@@ -826,19 +934,74 @@ def check_citations_1to1(body_lines: list[str], ref_lines: list[str], file_rel: 
             continue
         cited_ay.add((surname, yr))
 
-    # 2. Narrative Chinese author-year: `张三和李四 (2021)`, `王五等 (2022)`
+    # 2. Narrative Chinese author-year:
+    #    Resolve `A 等 (YYYY)` and `A 和/与/、 B (YYYY)` first, masking matched multi-author spans
+    #    so single-author patterns never double-extract second author `B` (`李四` in `张三和李四 (2021)`),
+    #    while distinguishing `<noun A> 与 <single-author B> (YYYY)` (`演化特征与王五 (2021)`).
+    zh_masked_spans: list[tuple[int, int]] = []
     zh_narr_multi_re = re.compile(
-        r"([\u4e00-\u9fff]{2,8})\s*(?:(?:和|与|、)\s*[\u4e00-\u9fff]{2,4}|等)\s*[（(]((?:18|19|20)\d{2}[a-z]?)[）)]"
+        r"([\u4e00-\u9fff]{2,8})\s*(?:(和|与|、)\s*([\u4e00-\u9fff]{2,4})|(等))\s*[（(]((?:18|19|20)\d{2}[a-z]?)[）)]"
     )
     for m in zh_narr_multi_re.finditer(body_text):
         raw_cand = m.group(1)
-        yr = m.group(2)
+        conj = m.group(2) or ""
+        second_cand = (m.group(3) or "").strip()
+        is_etal = bool(m.group(4))
+        yr = m.group(5)
         parts = re.split(r"(?:根据|按照|结合|参考|对比|参见|正如|[与和及同跟如按据由在而但且或的])", raw_cand)
         cand = parts[-1].strip()
         for slen in (3, 2):
             if len(cand) > slen and (cand[-slen:], yr) in ref_ay_set:
                 cand = cand[-slen:]
                 break
+
+        if is_etal:
+            if _is_valid_zh_author_token(cand):
+                cited_ay.add((cand, yr))
+                zh_masked_spans.append((m.start(), m.end()))
+        else:
+            # Disambiguate dual-author `张三和李四 (2021)` vs prepositional `演化特征与王五 (2021)`
+            if (cand, yr) in ref_ay_set:
+                cited_ay.add((cand, yr))
+                zh_masked_spans.append((m.start(), m.end()))
+            elif conj in {"与", "和"} and (second_cand, yr) in ref_ay_set and not _is_valid_zh_author_token(cand):
+                cited_ay.add((second_cand, yr))
+                zh_masked_spans.append((m.start(), m.end()))
+            elif _is_valid_zh_author_token(cand):
+                cited_ay.add((cand, yr))
+                zh_masked_spans.append((m.start(), m.end()))
+            elif conj in {"与", "和"} and _is_valid_zh_author_token(second_cand):
+                cited_ay.add((second_cand, yr))
+                zh_masked_spans.append((m.start(), m.end()))
+
+    zh_single_text_chars = list(body_text)
+    for sp_s, sp_e in zh_masked_spans:
+        for pos in range(sp_s, sp_e):
+            zh_single_text_chars[pos] = " "
+    zh_single_body = "".join(zh_single_text_chars)
+
+    # 2b. Narrative single-author Chinese author-year on remaining unmasked prose (`王五 (2021) 指出...`)
+    for ref_author, ref_yr in ref_ay_set:
+        if not ref_author.isascii():
+            if re.search(rf"{re.escape(ref_author)}\s*[（(]{re.escape(ref_yr)}[）)]", zh_single_body):
+                cited_ay.add((ref_author, ref_yr))
+
+    zh_single_cue_re = re.compile(
+        r"(?:根据|按照|结合|参考|对比|参见|正如|沿用|参照|引自|[与和同跟如按据较])\s*([\u4e00-\u9fff]{2,4})\s*[（(]((?:18|19|20)\d{2}[a-z]?)[）)]"
+    )
+    zh_single_verb_re = re.compile(
+        r"([\u4e00-\u9fff]{2,8})\s*[（(]((?:18|19|20)\d{2}[a-z]?)[）)]\s*(?:指出|提出|发现|证明|表明|认为|分析|观测|模拟|报道|给出|建立|推导|的[\u4e00-\u9fff]{2,8})"
+    )
+    for m_sc in zh_single_cue_re.finditer(zh_single_body):
+        cand, yr = m_sc.group(1).strip(), m_sc.group(2)
+        if _is_valid_zh_author_token(cand):
+            cited_ay.add((cand, yr))
+    for m_sv in zh_single_verb_re.finditer(zh_single_body):
+        raw_cand, yr = m_sv.group(1), m_sv.group(2)
+        parts = re.split(r"(?:根据|按照|结合|参考|对比|参见|正如|[与和及同跟如按据由在而但且或的])", raw_cand)
+        cand = parts[-1].strip()
+        if len(cand) > 4:
+            cand = cand[-3:] if (cand[-3:], yr) in ref_ay_set else cand[-2:]
         if _is_valid_zh_author_token(cand):
             cited_ay.add((cand, yr))
 
@@ -867,9 +1030,20 @@ def check_citations_1to1(body_lines: list[str], ref_lines: list[str], file_rel: 
                 if _is_valid_zh_author_token(cand):
                     cited_ay.add((cand, m_zh_p.group(2)))
 
-    # 4. Numbered bracket citations: `[1]`, `[1, 3]`, `[2-4]`
+    # 4. Numbered bracket citations: `[1]`, `[1, 3]`, `[2-4]` (excluding physical/math intervals like `区间 [1, 16] req/s`)
     cited_nums: set[int] = set()
+    _unit_after_brk_re = re.compile(
+        r"^\s*(?:req/s|tok/s|ms/tok|ms|us|µs|s|km|m|cm|mm|K|°C|℃|hPa|Pa|W|J|GiB|GB|MB|MiB|TB|Hz|GHz|%|pp)\b"
+    )
+    _interval_before_brk_re = re.compile(
+        r"(?:区间|范围|介于|属于|取值|索引|维度|形状|并发|shape|range|interval|in|∈|=)\s*$",
+        flags=re.IGNORECASE,
+    )
     for m_num in re.finditer(r"(?<![A-Za-z0-9_`^])\[(\d{1,3}(?:\s*[,，\-–—]\s*\d{1,3})*)\](?!\()", body_text):
+        after_ctx = body_text[m_num.end() : m_num.end() + 16]
+        before_ctx = body_text[max(0, m_num.start() - 12) : m_num.start()]
+        if _unit_after_brk_re.match(after_ctx) or _interval_before_brk_re.search(before_ctx):
+            continue
         cited_nums.update(_expand_bracket_numbers(m_num.group(1)))
 
     for author, yr in sorted(cited_ay - ref_ay_set):
@@ -936,7 +1110,7 @@ def check_tex_braces_and_citations(raw: str, path: Path, file_rel: str) -> list[
             continue
         if in_verbatim:
             continue
-        clean = re.sub(r"(?<!\\)%.*$", "", raw_line)
+        clean = _LATEX_COMMENT_LINE_RE.sub("", raw_line)
         comment_stripped_lines.append(clean)
         i = 0
         while i < len(clean):
@@ -978,13 +1152,16 @@ def check_tex_braces_and_citations(raw: str, path: Path, file_rel: str) -> list[
 
     joined = "\n".join(comment_stripped_lines)
     cited_keys: set[str] = set()
+    has_nocite_star = False
     cite_cmd_re = re.compile(
-        r"\\(?:cite[a-zA-Z]*|parencite|textcite|autocite)\*?(?:\[[^\]]*\])*\{([^}]+)\}"
+        r"\\(?:cite[a-zA-Z]*|parencite|textcite|autocite|nocite)\*?(?:\[[^\]]*\])*\{([^}]+)\}"
     )
     for m in cite_cmd_re.finditer(joined):
         for k in m.group(1).split(","):
             ks = k.strip()
-            if ks and ks != "*":
+            if ks == "*":
+                has_nocite_star = True
+            elif ks:
                 cited_keys.add(ks)
 
     bib_keys: set[str] = set()
@@ -1033,17 +1210,18 @@ def check_tex_braces_and_citations(raw: str, path: Path, file_rel: str) -> list[
                     "message": f"LaTeX citation key '{k}' is missing from bibliography (.bib / \\bibitem).",
                 }
             )
-        for k in sorted(bib_keys - cited_keys):
-            issues.append(
-                {
-                    "severity": "WARN",
-                    "rule": "uncited_reference_entry",
-                    "file": file_rel,
-                    "line": 0,
-                    "snippet": k,
-                    "message": f"Bibliography entry '{k}' is never cited via \\cite* in the LaTeX document.",
-                }
-            )
+        if not has_nocite_star:
+            for k in sorted(bib_keys - cited_keys):
+                issues.append(
+                    {
+                        "severity": "WARN",
+                        "rule": "uncited_reference_entry",
+                        "file": file_rel,
+                        "line": 0,
+                        "snippet": k,
+                        "message": f"Bibliography entry '{k}' is never cited via \\cite* in the LaTeX document.",
+                    }
+                )
 
     return issues
 
@@ -1059,6 +1237,45 @@ def _count_metric_numbers(sentence: str) -> int:
         flags=re.IGNORECASE,
     )
     return len(re.findall(r"(?<![A-Za-z0-9_])[+-−]?\d+(?:\.\d+)?%?", cleaned))
+
+
+def _classify_section_heading(htitle: str) -> str:
+    clean = _SEC_NUM_PREFIX_RE.sub("", htitle.strip()).strip()
+    if re.search(r"^(?:参考文献|References|Bibliography)(?:$|[\s:：A-Za-z0-9（(])", clean, re.I):
+        return "references"
+    if re.search(r"^(?:附\s*\d+|附录|补充说明|补充材料|Appendix\b)", clean, re.I):
+        return "appendix"
+    if re.search(
+        r"(?:资料|数据与方法|材料与方法|研究方法|^方法(?:$|[\s:：与及和])|实验设置|基准设置|\bData\b|\bMethods\b|Experimental\s+Setup|Benchmark\s+Setup)",
+        clean,
+        re.I,
+    ):
+        return "methods"
+    if re.search(r"^(?:图注|表注|图题|Figure\s+Captions|Table\s+Captions|Captions)", clean, re.I):
+        return "captions"
+    return "body"
+
+
+def _extract_tex_heading_title(s_tex: str) -> str | None:
+    m = re.match(r"^\\(?:chapter|(?:sub)*section)\*?\{", s_tex)
+    if not m:
+        return None
+    i = m.end()
+    depth = 1
+    start = i
+    while i < len(s_tex) and depth > 0:
+        ch = s_tex[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return s_tex[start:i].strip()
+        i += 1
+    return s_tex[start:].strip()
 
 
 def _is_text_card_table_row(stripped_row: str) -> bool:
@@ -1135,7 +1352,7 @@ def audit_prose_file(
                 break
 
         if eff_profile == "manuscript_en_tex":
-            raw_line = re.sub(r"(?<!\\)%.*$", "", raw_line)
+            raw_line = _LATEX_COMMENT_LINE_RE.sub("", raw_line)
             s_tex = raw_line.strip()
             if re.match(r"^\\begin\{(?:tabular|longtable|thebibliography|equation\*?|align\*?)\}", s_tex):
                 in_tex_skip_env = True
@@ -1145,26 +1362,20 @@ def audit_prose_file(
                 continue
             if in_tex_skip_env:
                 continue
+            tex_htitle = _extract_tex_heading_title(s_tex)
+            if tex_htitle is not None:
+                section_kind = _classify_section_heading(tex_htitle)
+                continue
 
         stripped = raw_line.strip()
         if not stripped:
             flagged_text_card_table = False
             continue
 
-        # Section tracking
+        # Section tracking (supports numbered headings like `## 2 方法`, `## 六、参考文献`, `## 附录A`)
         m_hdr = re.match(r"^#{1,4}\s*(.+)$", stripped)
         if m_hdr:
-            htitle = m_hdr.group(1).strip()
-            if re.search(r"^(?:参考文献|References|Bibliography)\b", htitle, re.I):
-                section_kind = "references"
-            elif re.search(r"^(?:附\s*\d*|附录|补充说明|补充材料|Appendix)\b", htitle, re.I):
-                section_kind = "appendix"
-            elif re.search(r"(?:资料|数据与方法|材料与方法|研究方法|^方法\b|实验设置|基准设置|Data|Methods|Experimental\s+Setup)", htitle, re.I):
-                section_kind = "methods"
-            elif re.search(r"^(?:图注|表注|图题|Figure\s+Captions|Captions)\b", htitle, re.I):
-                section_kind = "captions"
-            else:
-                section_kind = "body"
+            section_kind = _classify_section_heading(m_hdr.group(1))
             continue
 
         if section_kind == "references":
@@ -1175,8 +1386,15 @@ def audit_prose_file(
             continue
 
         is_table_row = stripped.startswith("|") and stripped.endswith("|")
-        is_standalone_caption = section_kind == "captions" or bool(
-            re.match(r"^(?:图|表|Fig\.?|Figure|Table)\s*S?\d+\s*(?:[：:.]|（\s*[a-zA-Z]\s*）|\(\s*[a-zA-Z]\s*\))", stripped)
+        is_standalone_caption = (
+            section_kind == "captions"
+            or bool(
+                re.match(
+                    r"^(?:图|表|Fig\.?|Figure|Table)\s*S?\d+\s*(?:[：:.]|（\s*[a-zA-Z]\s*）|\(\s*[a-zA-Z]\s*\))",
+                    stripped,
+                )
+            )
+            or (eff_profile == "manuscript_en_tex" and bool(re.match(r"^\\caption(?:\[[^\]]*\])?\{", stripped)))
         )
 
         if section_kind != "appendix":
@@ -1209,9 +1427,10 @@ def audit_prose_file(
                         }
                     )
 
-        # Check workshop jargon leaks before replacing inline backtick spans
+        # Check workshop jargon leaks before replacing inline backtick spans (respecting workspace protected_terms)
         if enforce_pack:
-            for m_wj in _WORKSHOP_TAG_RE.finditer(raw_line):
+            masked_raw = automaton.mask_protected(raw_line)
+            for m_wj in _WORKSHOP_TAG_RE.finditer(masked_raw):
                 issues.append(
                     {
                         "severity": "FAIL",
@@ -1287,7 +1506,8 @@ def audit_prose_file(
                     }
                 )
 
-            for m_oc in _OVERCLAIM_RE.finditer(line):
+            masked_line = automaton.mask_protected(line)
+            for m_oc in _OVERCLAIM_RE.finditer(masked_line):
                 issues.append(
                     {
                         "severity": "FAIL",
@@ -1599,6 +1819,12 @@ def _eval_ast_expr(
     if isinstance(node, ast.Constant):
         return [node.value]
     if isinstance(node, ast.Name):
+        if structural_issues is not None:
+            for saved_hit in env.get(f"__struct__{node.id}", []):
+                if isinstance(saved_hit, tuple) and len(saved_hit) == 2:
+                    hit_pair = (str(saved_hit[0]), str(saved_hit[1]))
+                    if hit_pair not in structural_issues:
+                        structural_issues.append(hit_pair)
         return list(env.get(node.id, []))
     if isinstance(node, ast.Attribute):
         if isinstance(node.value, ast.Name) and node.value.id == "self":
@@ -1634,6 +1860,15 @@ def _eval_ast_expr(
                 except Exception:
                     continue
         return out
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp)) and len(node.generators) == 1:
+        gen = node.generators[0]
+        elems = _collect_iterable_elements(gen.iter, env)
+        rendered_items: list[object] = []
+        for elem in elems[:12]:
+            comp_env = dict(env)
+            _bind_target(gen.target, [elem], comp_env)
+            rendered_items.extend(_eval_ast_expr(node.elt, comp_env, structural_issues))
+        return [rendered_items] if rendered_items else []
     if isinstance(node, (ast.Tuple, ast.List)):
         if not node.elts:
             return [() if isinstance(node, ast.Tuple) else []]
@@ -1780,24 +2015,48 @@ def _collect_iterable_elements(iter_node: ast.AST, env: dict[str, list[object]])
         for elt in iter_node.elts:
             out.extend(_eval_ast_expr(elt, env))
         return out
-    if isinstance(iter_node, ast.Call) and isinstance(iter_node.func, ast.Attribute):
-        recv = _eval_ast_expr(iter_node.func.value, env)
-        attr = iter_node.func.attr
-        out = []
-        for r in recv:
-            if isinstance(r, dict):
-                if attr == "items":
-                    out.extend(list(r.items()))
-                elif attr == "values":
-                    out.extend(list(r.values()))
-                elif attr == "keys":
-                    out.extend(list(r.keys()))
-        return out
+    if isinstance(iter_node, ast.Call):
+        if isinstance(iter_node.func, ast.Name):
+            fn = iter_node.func.id
+            if fn == "enumerate" and iter_node.args:
+                inner = _collect_iterable_elements(iter_node.args[0], env)
+                start_idx = 0
+                if len(iter_node.args) >= 2:
+                    s_vals = _eval_ast_expr(iter_node.args[1], env)
+                    if s_vals and isinstance(s_vals[0], int):
+                        start_idx = s_vals[0]
+                return [(start_idx + i, item) for i, item in enumerate(inner)]
+            if fn == "zip" and iter_node.args:
+                cols = [_collect_iterable_elements(a, env) for a in iter_node.args]
+                return list(zip(*cols)) if cols and all(cols) else []
+        if isinstance(iter_node.func, ast.Attribute):
+            recv = _eval_ast_expr(iter_node.func.value, env)
+            attr = iter_node.func.attr
+            out = []
+            for r in recv:
+                if isinstance(r, dict):
+                    if attr == "items":
+                        out.extend(list(r.items()))
+                    elif attr == "values":
+                        out.extend(list(r.values()))
+                    elif attr == "keys":
+                        out.extend(list(r.keys()))
+            return out
     vals = _eval_ast_expr(iter_node, env)
     out = []
     for v in vals:
         if isinstance(v, (list, tuple)):
             out.extend(v)
+    return out
+
+
+def _flatten_visible_strings(values: list[object]) -> list[str]:
+    out: list[str] = []
+    for v in values:
+        if isinstance(v, str):
+            out.append(v)
+        elif isinstance(v, (list, tuple)):
+            out.extend(_flatten_visible_strings(list(v)))
     return out
 
 
@@ -1812,23 +2071,38 @@ class _PlotASTAuditor:
     def walk_block(self, stmts: list[ast.stmt], env: dict[str, list[object]]) -> None:
         for stmt in stmts:
             if isinstance(stmt, ast.Assign):
-                # Store raw AST node marker onJoinedStr bindings as well by evaluating with env
-                vals = _eval_ast_expr(stmt.value, env)
                 struct_hits: list[tuple[str, str]] = []
-                _eval_ast_expr(stmt.value, env, struct_hits)
+                vals = _eval_ast_expr(stmt.value, env, struct_hits)
                 for tgt in stmt.targets:
                     _bind_target(tgt, vals, env)
-                    if isinstance(tgt, ast.Name) and struct_hits:
-                        env[f"__struct__{tgt.id}"] = list(struct_hits)
+                    if isinstance(tgt, ast.Name):
+                        env.pop(f"__struct__{tgt.id}", None)
+                        if struct_hits:
+                            env[f"__struct__{tgt.id}"] = list(struct_hits)
                 self.inspect_subcalls(stmt.value, env)
             elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
-                vals = _eval_ast_expr(stmt.value, env)
                 struct_hits = []
-                _eval_ast_expr(stmt.value, env, struct_hits)
+                vals = _eval_ast_expr(stmt.value, env, struct_hits)
                 _bind_target(stmt.target, vals, env)
-                if isinstance(stmt.target, ast.Name) and struct_hits:
-                    env[f"__struct__{stmt.target.id}"] = list(struct_hits)
+                if isinstance(stmt.target, ast.Name):
+                    env.pop(f"__struct__{stmt.target.id}", None)
+                    if struct_hits:
+                        env[f"__struct__{stmt.target.id}"] = list(struct_hits)
                 self.inspect_subcalls(stmt.value, env)
+            elif isinstance(stmt, ast.AugAssign):
+                struct_hits = []
+                aug_expr = ast.BinOp(left=stmt.target, op=stmt.op, right=stmt.value)
+                vals = _eval_ast_expr(aug_expr, env, struct_hits)
+                _bind_target(stmt.target, vals, env)
+                if isinstance(stmt.target, ast.Name):
+                    env.pop(f"__struct__{stmt.target.id}", None)
+                    if struct_hits:
+                        env[f"__struct__{stmt.target.id}"] = list(struct_hits)
+                self.inspect_subcalls(stmt.value, env)
+            elif isinstance(stmt, ast.While):
+                self.inspect_subcalls(stmt.test, env)
+                self.walk_block(stmt.body, dict(env))
+                self.walk_block(stmt.orelse, dict(env))
             elif isinstance(stmt, ast.For):
                 self.inspect_subcalls(stmt.iter, env)
                 elems = _collect_iterable_elements(stmt.iter, env)
@@ -1891,11 +2165,6 @@ class _PlotASTAuditor:
     def _audit_visible_expr(self, expr: ast.AST, lineno: int, env: dict[str, list[object]]) -> None:
         struct_hits: list[tuple[str, str]] = []
         vals = _eval_ast_expr(expr, env, struct_hits)
-        if isinstance(expr, ast.Name):
-            saved = env.get(f"__struct__{expr.id}", [])
-            for item in saved:
-                if isinstance(item, tuple) and len(item) == 2:
-                    struct_hits.append((str(item[0]), str(item[1])))
 
         for rule_id, snip in struct_hits:
             msg = (
@@ -1914,9 +2183,7 @@ class _PlotASTAuditor:
                 }
             )
 
-        for val in vals:
-            if not isinstance(val, str):
-                continue
+        for val in _flatten_visible_strings(vals):
             clean_val = val.replace("〖EXPR〗", "0")
             for inv in check_universal_invariants(clean_val, lineno, self.file_rel):
                 if inv not in self.issues:
@@ -1956,8 +2223,8 @@ class _PlotASTAuditor:
 
         lineno = getattr(node, "lineno", 0)
 
-        # 1. Hatched bars check
-        if func_name in {"bar", "barh"}:
+        # 1. Hatched bars / filled patches check
+        if func_name in {"bar", "barh", "hist", "fill_between", "fill_betweenx", "stackplot", "Polygon", "Rectangle", "Patch"}:
             for kw in node.keywords:
                 if kw.arg == "hatch" and not (isinstance(kw.value, ast.Constant) and not kw.value.value):
                     self.issues.append(
@@ -2057,7 +2324,7 @@ _VECTOR_MEDIA_EXTS = frozenset({".emf", ".wmf", ".svg", ".eps", ".pdf"})
 
 
 def read_bitmap_dimensions(data: bytes) -> tuple[int, int] | None:
-    """Read pixel `(width, height)` from PNG, JPEG, or GIF bytes using pure stdlib `struct`."""
+    """Read pixel `(width, height)` from PNG, JPEG, GIF, BMP, or WebP bytes using pure stdlib `struct`."""
     if len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
         w, h = struct.unpack(">II", data[16:24])
         return (w, h) if (w > 0 and h > 0) else None
@@ -2065,6 +2332,32 @@ def read_bitmap_dimensions(data: bytes) -> tuple[int, int] | None:
     if len(data) >= 10 and data[:6] in {b"GIF87a", b"GIF89a"}:
         w, h = struct.unpack("<HH", data[6:10])
         return (w, h) if (w > 0 and h > 0) else None
+
+    if len(data) >= 26 and data[:2] == b"BM":
+        dib_size = struct.unpack("<I", data[14:18])[0]
+        if dib_size == 12:
+            w, h = struct.unpack("<HH", data[18:22])
+            return (w, h) if (w > 0 and h > 0) else None
+        if dib_size >= 40:
+            w, h_signed = struct.unpack("<ii", data[18:26])
+            h = abs(h_signed)
+            return (w, h) if (w > 0 and h > 0) else None
+
+    if len(data) >= 30 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        chunk = data[12:16]
+        if chunk == b"VP8 " and data[23:26] == b"\x9d\x01\x2a":
+            w_raw, h_raw = struct.unpack("<HH", data[26:30])
+            w, h = w_raw & 0x3FFF, h_raw & 0x3FFF
+            return (w, h) if (w > 0 and h > 0) else None
+        if chunk == b"VP8L" and data[20] == 0x2F:
+            bits = struct.unpack("<I", data[21:25])[0]
+            w = (bits & 0x3FFF) + 1
+            h = ((bits >> 14) & 0x3FFF) + 1
+            return (w, h) if (w > 0 and h > 0) else None
+        if chunk == b"VP8X":
+            w = int.from_bytes(data[24:27], "little") + 1
+            h = int.from_bytes(data[27:30], "little") + 1
+            return (w, h) if (w > 0 and h > 0) else None
 
     if len(data) >= 4 and data[:2] == b"\xff\xd8":
         pos = 2
@@ -2166,7 +2459,8 @@ def _audit_ppt_text_block(
     issues.extend(check_universal_invariants(text, slide_no, file_rel))
 
     if enforce_pack:
-        for m_wj in _WORKSHOP_TAG_RE.finditer(text):
+        masked_text = automaton.mask_protected(text)
+        for m_wj in _WORKSHOP_TAG_RE.finditer(masked_text):
             issues.append(
                 {
                     "severity": "FAIL",
@@ -2188,7 +2482,7 @@ def _audit_ppt_text_block(
                     "message": f"Slide {slide_no} uses disallowed calque/buzzword '{bad}'; prefer '{replacement}'.",
                 }
             )
-        for m_oc in _OVERCLAIM_RE.finditer(text):
+        for m_oc in _OVERCLAIM_RE.finditer(masked_text):
             issues.append(
                 {
                     "severity": "FAIL",
@@ -2275,207 +2569,248 @@ def audit_pptx_archive(
             }
         ], {"file": file_rel, "slides_audited": 0}
 
-    with zf_ctx as zf:
-        names = set(zf.namelist())
-        if "ppt/presentation.xml" not in names:
-            raise ValueError(f"Invalid .pptx archive (missing ppt/presentation.xml): {path}")
+    try:
+        with zf_ctx as zf:
+            names = set(zf.namelist())
+            if "ppt/presentation.xml" not in names:
+                raise ValueError(f"Invalid .pptx archive (missing ppt/presentation.xml): {path}")
 
-        pres_rels = _load_ooxml_rels(zf, "ppt/presentation.xml")
-        pres_root = ET.fromstring(zf.read("ppt/presentation.xml"))
-        slide_parts: list[str] = []
-        for sld_id in pres_root.findall(".//p:sldIdLst/p:sldId", _OOXML_NS):
-            rid = sld_id.attrib.get(f"{{{_OOXML_NS['r']}}}id", "")
-            if rid in pres_rels:
-                slide_parts.append(pres_rels[rid][1])
+            pres_rels = _load_ooxml_rels(zf, "ppt/presentation.xml")
+            pres_root = ET.fromstring(zf.read("ppt/presentation.xml"))
+            slide_parts: list[str] = []
+            for sld_id in pres_root.findall(".//p:sldIdLst/p:sldId", _OOXML_NS):
+                rid = sld_id.attrib.get(f"{{{_OOXML_NS['r']}}}id", "")
+                if rid in pres_rels:
+                    slide_parts.append(pres_rels[rid][1])
 
-        if not slide_parts:
-            slide_parts = sorted(n for n in names if re.match(r"^ppt/slides/slide\d+\.xml$", n))
+            if not slide_parts:
+                slide_parts = sorted(n for n in names if re.match(r"^ppt/slides/slide\d+\.xml$", n))
 
-        for slide_no, slide_part in enumerate(slide_parts, start=1):
-            if slide_part not in names:
-                continue
-            slides_audited += 1
-            slide_rels = _load_ooxml_rels(zf, slide_part)
-            sroot = ET.fromstring(zf.read(slide_part))
-            visible_pvals = 0
-
-            # 1. Shapes & visible `<a:t>` inspection
-            for sp in sroot.findall(".//p:sp", _OOXML_NS):
-                ph = sp.find("./p:nvSpPr/p:nvPr/p:ph", _OOXML_NS)
-                ph_type = ph.attrib.get("type", "") if ph is not None else ""
-                if ph_type in {"sldNum", "dt", "ftr"}:
+            for slide_no, slide_part in enumerate(slide_parts, start=1):
+                if slide_part not in names:
                     continue
+                slides_audited += 1
+                slide_rels = _load_ooxml_rels(zf, slide_part)
+                sroot = ET.fromstring(zf.read(slide_part))
+                visible_pvals = 0
 
-                cnv = sp.find("./p:nvSpPr/p:cNvPr", _OOXML_NS)
-                sp_name = cnv.attrib.get("name", "") if cnv is not None else ""
-                alt_descr = cnv.attrib.get("descr", "") if cnv is not None else ""
-                is_title = ph_type in {"title", "ctrTitle"} or sp_name.lower().startswith(("title", "标题"))
+                def _inspect_tx_container(container: ET.Element, *, is_title: bool) -> int:
+                    pvals_here = 0
+                    for t_elem in container.findall(".//a:t", _OOXML_NS):
+                        t_val = t_elem.text or ""
+                        if "\n" in t_val or "\r" in t_val or "`" in t_val:
+                            issues.append(
+                                {
+                                    "severity": "FAIL",
+                                    "rule": "slide_raw_newline_or_backtick",
+                                    "file": file_rel,
+                                    "line": slide_no,
+                                    "snippet": repr(t_val[:40]),
+                                    "message": f"Slide {slide_no} <a:t> run contains raw newline or unrendered Markdown backtick.",
+                                }
+                            )
 
-                if alt_descr and scope != "global":
-                    for m_wj in _WORKSHOP_TAG_RE.finditer(alt_descr):
-                        issues.append(
-                            {
-                                "severity": "FAIL",
-                                "rule": "workshop_jargon_leak",
-                                "file": file_rel,
-                                "line": slide_no,
-                                "snippet": m_wj.group(0),
-                                "message": f"Slide {slide_no} shape alt-text leaks workshop shorthand '{m_wj.group(0)}'.",
-                            }
+                    if check_split_fonts:
+                        for r_elem in container.findall(".//a:r", _OOXML_NS):
+                            t_elem = r_elem.find("./a:t", _OOXML_NS)
+                            t_val = (t_elem.text or "") if t_elem is not None else ""
+                            if _CJK_RE.search(t_val) and re.search(r"[A-Za-z]", t_val):
+                                rpr = r_elem.find("./a:rPr", _OOXML_NS)
+                                has_latin = rpr is not None and rpr.find("./a:latin", _OOXML_NS) is not None
+                                has_ea = rpr is not None and rpr.find("./a:ea", _OOXML_NS) is not None
+                                if not (has_latin and has_ea):
+                                    issues.append(
+                                        {
+                                            "severity": "FAIL",
+                                            "rule": "slide_unsplit_cjk_latin_run",
+                                            "file": file_rel,
+                                            "line": slide_no,
+                                            "snippet": t_val[:40],
+                                            "message": f"Slide {slide_no} mixes CJK and Latin text in one <a:r> without explicit <a:latin> + <a:ea> font pairing.",
+                                        }
+                                    )
+
+                    for p_elem in container.findall(".//a:p", _OOXML_NS):
+                        p_text = "".join((t.text or "") for t in p_elem.findall(".//a:t", _OOXML_NS)).strip()
+                        if not p_text:
+                            continue
+                        blk_issues, pcnt = _audit_ppt_text_block(
+                            text=p_text,
+                            is_title=is_title,
+                            is_notes=False,
+                            slide_no=slide_no,
+                            file_rel=file_rel,
+                            scope=scope,
+                            automaton=automaton,
                         )
+                        issues.extend(blk_issues)
+                        pvals_here += pcnt
+                    return pvals_here
 
-                for t_elem in sp.findall(".//a:t", _OOXML_NS):
-                    t_val = t_elem.text or ""
-                    if "\n" in t_val or "\r" in t_val or "`" in t_val:
-                        issues.append(
-                            {
-                                "severity": "FAIL",
-                                "rule": "slide_raw_newline_or_backtick",
-                                "file": file_rel,
-                                "line": slide_no,
-                                "snippet": repr(t_val[:40]),
-                                "message": f"Slide {slide_no} <a:t> run contains raw newline or unrendered Markdown backtick.",
-                            }
-                        )
-
-                if check_split_fonts:
-                    for r_elem in sp.findall(".//a:r", _OOXML_NS):
-                        t_elem = r_elem.find("./a:t", _OOXML_NS)
-                        t_val = (t_elem.text or "") if t_elem is not None else ""
-                        if _CJK_RE.search(t_val) and re.search(r"[A-Za-z]", t_val):
-                            rpr = r_elem.find("./a:rPr", _OOXML_NS)
-                            has_latin = rpr is not None and rpr.find("./a:latin", _OOXML_NS) is not None
-                            has_ea = rpr is not None and rpr.find("./a:ea", _OOXML_NS) is not None
-                            if not (has_latin and has_ea):
-                                issues.append(
-                                    {
-                                        "severity": "FAIL",
-                                        "rule": "slide_unsplit_cjk_latin_run",
-                                        "file": file_rel,
-                                        "line": slide_no,
-                                        "snippet": t_val[:40],
-                                        "message": f"Slide {slide_no} mixes CJK and Latin text in one <a:r> without explicit <a:latin> + <a:ea> font pairing.",
-                                    }
-                                )
-
-                for p_elem in sp.findall(".//a:p", _OOXML_NS):
-                    p_text = "".join((t.text or "") for t in p_elem.findall(".//a:t", _OOXML_NS)).strip()
-                    if not p_text:
+                # 1. Shapes & `<p:graphicFrame>` table cells (`<a:tbl>//<a:tc>`) visible `<a:t>` inspection
+                for sp in sroot.findall(".//p:sp", _OOXML_NS):
+                    ph = sp.find("./p:nvSpPr/p:nvPr/p:ph", _OOXML_NS)
+                    ph_type = ph.attrib.get("type", "") if ph is not None else ""
+                    if ph_type in {"sldNum", "dt", "ftr"}:
                         continue
-                    blk_issues, pcnt = _audit_ppt_text_block(
-                        text=p_text,
-                        is_title=is_title,
-                        is_notes=False,
-                        slide_no=slide_no,
-                        file_rel=file_rel,
-                        scope=scope,
-                        automaton=automaton,
-                    )
-                    issues.extend(blk_issues)
-                    visible_pvals += pcnt
 
-            if visible_pvals > 2:
-                issues.append(
-                    {
-                        "severity": "FAIL",
-                        "rule": "slide_excessive_pvalues",
-                        "file": file_rel,
-                        "line": slide_no,
-                        "snippet": f"p-values={visible_pvals}",
-                        "message": f"Slide {slide_no} displays {visible_pvals} p-values on screen (cap: 2); move secondary statistics to speaker notes or backup slides.",
-                    }
-                )
+                    cnv = sp.find("./p:nvSpPr/p:cNvPr", _OOXML_NS)
+                    sp_name = cnv.attrib.get("name", "") if cnv is not None else ""
+                    alt_descr = cnv.attrib.get("descr", "") if cnv is not None else ""
+                    is_title = ph_type in {"title", "ctrTitle"} or sp_name.lower().startswith(("title", "标题"))
 
-            # 2. `<p:pic>` bitmap aspect-ratio inspection with `<a:srcRect>` crop calibration (> 0.2% -> FAIL)
-            for pic in sroot.findall(".//p:pic", _OOXML_NS):
-                pic_cnv = pic.find("./p:nvPicPr/p:cNvPr", _OOXML_NS)
-                pic_alt = pic_cnv.attrib.get("descr", "") if pic_cnv is not None else ""
-                if pic_alt and scope != "global":
-                    for m_wj in _WORKSHOP_TAG_RE.finditer(pic_alt):
-                        issues.append(
-                            {
-                                "severity": "FAIL",
-                                "rule": "workshop_jargon_leak",
-                                "file": file_rel,
-                                "line": slide_no,
-                                "snippet": m_wj.group(0),
-                                "message": f"Slide {slide_no} picture alt-text leaks workshop shorthand '{m_wj.group(0)}'.",
-                            }
-                        )
+                    if alt_descr and scope != "global":
+                        for m_wj in _WORKSHOP_TAG_RE.finditer(automaton.mask_protected(alt_descr)):
+                            issues.append(
+                                {
+                                    "severity": "FAIL",
+                                    "rule": "workshop_jargon_leak",
+                                    "file": file_rel,
+                                    "line": slide_no,
+                                    "snippet": m_wj.group(0),
+                                    "message": f"Slide {slide_no} shape alt-text leaks workshop shorthand '{m_wj.group(0)}'.",
+                                }
+                            )
+                    visible_pvals += _inspect_tx_container(sp, is_title=is_title)
 
-                blip = pic.find("./p:blipFill/a:blip", _OOXML_NS)
-                ext = pic.find("./p:spPr/a:xfrm/a:ext", _OOXML_NS)
-                if blip is None or ext is None:
-                    continue
-                rid = blip.attrib.get(f"{{{_OOXML_NS['r']}}}embed", "")
-                if rid not in slide_rels:
-                    continue
-                media_part = slide_rels[rid][1]
-                media_ext = posixpath.splitext(media_part)[1].lower()
-                if media_ext in _VECTOR_MEDIA_EXTS or media_part not in names:
-                    continue
+                for tc in sroot.findall(".//p:graphicFrame//a:tbl//a:tc", _OOXML_NS):
+                    visible_pvals += _inspect_tx_container(tc, is_title=False)
 
-                dims = read_bitmap_dimensions(zf.read(media_part))
-                if dims is None:
-                    continue
-                img_w, img_h = dims
-                cx = int(ext.attrib.get("cx", "0"))
-                cy = int(ext.attrib.get("cy", "0"))
-                if cx <= 0 or cy <= 0:
-                    continue
-
-                src_rect = pic.find("./p:blipFill/a:srcRect", _OOXML_NS)
-                l_crop = int(src_rect.attrib.get("l", "0")) if src_rect is not None else 0
-                r_crop = int(src_rect.attrib.get("r", "0")) if src_rect is not None else 0
-                t_crop = int(src_rect.attrib.get("t", "0")) if src_rect is not None else 0
-                b_crop = int(src_rect.attrib.get("b", "0")) if src_rect is not None else 0
-
-                crop_w_frac = (100000 - l_crop - r_crop) / 100000.0
-                crop_h_frac = (100000 - t_crop - b_crop) / 100000.0
-                if crop_w_frac <= 0 or crop_h_frac <= 0:
-                    continue
-
-                src_aspect = (img_w * crop_w_frac) / (img_h * crop_h_frac)
-                dst_aspect = cx / cy
-                rel_distortion = abs(dst_aspect - src_aspect) / src_aspect
-                if rel_distortion > 0.002:
+                if visible_pvals > 2:
                     issues.append(
                         {
                             "severity": "FAIL",
-                            "rule": "slide_bitmap_aspect_ratio_distortion",
+                            "rule": "slide_excessive_pvalues",
                             "file": file_rel,
                             "line": slide_no,
-                            "snippet": f"{posixpath.basename(media_part)} ({rel_distortion * 100:.2f}% stretch)",
-                            "message": (
-                                f"Slide {slide_no} bitmap '{posixpath.basename(media_part)}' aspect ratio is distorted by "
-                                f"{rel_distortion * 100:.2f}% (> 0.2% cap after <a:srcRect> crop calibration)."
-                            ),
+                            "snippet": f"p-values={visible_pvals}",
+                            "message": f"Slide {slide_no} displays {visible_pvals} p-values on screen (cap: 2); move secondary statistics to speaker notes or backup slides.",
                         }
                     )
 
-            # 3. Speaker notes (`notesSlide`) filtering out `sldNum` / `sldImg`
-            for rtype, rtarget in slide_rels.values():
-                if rtype.endswith("/notesSlide") and rtarget in names:
-                    nroot = ET.fromstring(zf.read(rtarget))
-                    for sp in nroot.findall(".//p:sp", _OOXML_NS):
-                        ph = sp.find("./p:nvSpPr/p:nvPr/p:ph", _OOXML_NS)
-                        ph_type = ph.attrib.get("type", "") if ph is not None else ""
-                        if ph_type in {"sldNum", "sldImg", "hdr", "ftr", "dt"}:
-                            continue
-                        for p_elem in sp.findall(".//a:p", _OOXML_NS):
-                            n_text = "".join((t.text or "") for t in p_elem.findall(".//a:t", _OOXML_NS)).strip()
-                            if not n_text:
+                # 2. `<p:pic>` bitmap aspect-ratio inspection with `<a:srcRect>` crop calibration
+                # and recursive `<p:grpSp>` (`ext` / `chExt`) transform scaling (> 0.2% -> FAIL)
+                def _walk_pics(parent: ET.Element, scale_x: float, scale_y: float) -> None:
+                    for child in list(parent):
+                        if child.tag == f"{{{_OOXML_NS['p']}}}grpSp":
+                            next_sx, next_sy = scale_x, scale_y
+                            g_xfrm = child.find("./p:grpSpPr/a:xfrm", _OOXML_NS)
+                            if g_xfrm is not None:
+                                g_ext = g_xfrm.find("./a:ext", _OOXML_NS)
+                                g_chext = g_xfrm.find("./a:chExt", _OOXML_NS)
+                                if g_ext is not None and g_chext is not None:
+                                    gx = int(g_ext.attrib.get("cx", "0"))
+                                    gy = int(g_ext.attrib.get("cy", "0"))
+                                    cx_ch = int(g_chext.attrib.get("cx", "0"))
+                                    cy_ch = int(g_chext.attrib.get("cy", "0"))
+                                    if gx > 0 and cx_ch > 0:
+                                        next_sx *= gx / cx_ch
+                                    if gy > 0 and cy_ch > 0:
+                                        next_sy *= gy / cy_ch
+                            _walk_pics(child, next_sx, next_sy)
+                        elif child.tag == f"{{{_OOXML_NS['p']}}}pic":
+                            pic_cnv = child.find("./p:nvPicPr/p:cNvPr", _OOXML_NS)
+                            pic_alt = pic_cnv.attrib.get("descr", "") if pic_cnv is not None else ""
+                            if pic_alt and scope != "global":
+                                for m_wj in _WORKSHOP_TAG_RE.finditer(automaton.mask_protected(pic_alt)):
+                                    issues.append(
+                                        {
+                                            "severity": "FAIL",
+                                            "rule": "workshop_jargon_leak",
+                                            "file": file_rel,
+                                            "line": slide_no,
+                                            "snippet": m_wj.group(0),
+                                            "message": f"Slide {slide_no} picture alt-text leaks workshop shorthand '{m_wj.group(0)}'.",
+                                        }
+                                    )
+
+                            blip = child.find("./p:blipFill/a:blip", _OOXML_NS)
+                            ext = child.find("./p:spPr/a:xfrm/a:ext", _OOXML_NS)
+                            if blip is None or ext is None:
                                 continue
-                            n_issues, _ = _audit_ppt_text_block(
-                                text=n_text,
-                                is_title=False,
-                                is_notes=True,
-                                slide_no=slide_no,
-                                file_rel=file_rel,
-                                scope=scope,
-                                automaton=automaton,
-                            )
-                            issues.extend(n_issues)
+                            rid = blip.attrib.get(f"{{{_OOXML_NS['r']}}}embed", "")
+                            if rid not in slide_rels:
+                                continue
+                            media_part = slide_rels[rid][1]
+                            media_ext = posixpath.splitext(media_part)[1].lower()
+                            if media_ext in _VECTOR_MEDIA_EXTS or media_part not in names:
+                                continue
+
+                            dims = read_bitmap_dimensions(zf.read(media_part))
+                            if dims is None:
+                                continue
+                            img_w, img_h = dims
+                            cx = int(ext.attrib.get("cx", "0")) * scale_x
+                            cy = int(ext.attrib.get("cy", "0")) * scale_y
+                            if cx <= 0 or cy <= 0:
+                                continue
+
+                            src_rect = child.find("./p:blipFill/a:srcRect", _OOXML_NS)
+                            l_crop = int(src_rect.attrib.get("l", "0")) if src_rect is not None else 0
+                            r_crop = int(src_rect.attrib.get("r", "0")) if src_rect is not None else 0
+                            t_crop = int(src_rect.attrib.get("t", "0")) if src_rect is not None else 0
+                            b_crop = int(src_rect.attrib.get("b", "0")) if src_rect is not None else 0
+
+                            crop_w_frac = (100000 - l_crop - r_crop) / 100000.0
+                            crop_h_frac = (100000 - t_crop - b_crop) / 100000.0
+                            if crop_w_frac <= 0 or crop_h_frac <= 0:
+                                continue
+
+                            src_aspect = (img_w * crop_w_frac) / (img_h * crop_h_frac)
+                            dst_aspect = cx / cy
+                            rel_distortion = abs(dst_aspect - src_aspect) / src_aspect
+                            if rel_distortion > 0.002:
+                                issues.append(
+                                    {
+                                        "severity": "FAIL",
+                                        "rule": "slide_bitmap_aspect_ratio_distortion",
+                                        "file": file_rel,
+                                        "line": slide_no,
+                                        "snippet": f"{posixpath.basename(media_part)} ({rel_distortion * 100:.2f}% stretch)",
+                                        "message": (
+                                            f"Slide {slide_no} bitmap '{posixpath.basename(media_part)}' aspect ratio is distorted by "
+                                            f"{rel_distortion * 100:.2f}% (> 0.2% cap after <a:srcRect> crop calibration)."
+                                        ),
+                                    }
+                                )
+
+                sp_tree = sroot.find("./p:cSld/p:spTree", _OOXML_NS)
+                _walk_pics(sp_tree if sp_tree is not None else sroot, 1.0, 1.0)
+
+                # 3. Speaker notes (`notesSlide`) filtering out `sldNum` / `sldImg`
+                for rtype, rtarget in slide_rels.values():
+                    if rtype.endswith("/notesSlide") and rtarget in names:
+                        nroot = ET.fromstring(zf.read(rtarget))
+                        for sp in nroot.findall(".//p:sp", _OOXML_NS):
+                            ph = sp.find("./p:nvSpPr/p:nvPr/p:ph", _OOXML_NS)
+                            ph_type = ph.attrib.get("type", "") if ph is not None else ""
+                            if ph_type in {"sldNum", "sldImg", "hdr", "ftr", "dt"}:
+                                continue
+                            for p_elem in sp.findall(".//a:p", _OOXML_NS):
+                                n_text = "".join((t.text or "") for t in p_elem.findall(".//a:t", _OOXML_NS)).strip()
+                                if not n_text:
+                                    continue
+                                n_issues, _ = _audit_ppt_text_block(
+                                    text=n_text,
+                                    is_title=False,
+                                    is_notes=True,
+                                    slide_no=slide_no,
+                                    file_rel=file_rel,
+                                    scope=scope,
+                                    automaton=automaton,
+                                )
+                                issues.extend(n_issues)
+    except (ET.ParseError, KeyError, ValueError, zipfile.BadZipFile) as exc:
+        return [
+            {
+                "severity": "FAIL",
+                "rule": "invalid_pptx_archive",
+                "file": file_rel,
+                "line": 0,
+                "snippet": path.name,
+                "message": f"Malformed OOXML .pptx archive: {exc}",
+            }
+        ], {"file": file_rel, "slides_audited": slides_audited}
 
     return issues, {"file": file_rel, "slides_audited": slides_audited}
 
@@ -2491,6 +2826,7 @@ def audit_ppt_markdown_script(
     issues: list[dict[str, object]] = []
     slide_no = 1
     visible_pvals = 0
+    in_notes_section = False
 
     for idx, line in enumerate(raw.splitlines(), start=1):
         s = line.strip()
@@ -2510,20 +2846,28 @@ def audit_ppt_markdown_script(
                 )
             slide_no += 1
             visible_pvals = 0
+            in_notes_section = False
             continue
 
         is_title = False
-        is_notes = False
+        is_notes = in_notes_section
         content = s
         if s.startswith("#"):
             is_title = True
+            is_notes = False
+            in_notes_section = False
             content = s.lstrip("#").strip()
         elif re.match(r"^(?:幻灯片标题|标题|Title)[：:]", s, re.I):
             is_title = True
+            is_notes = False
+            in_notes_section = False
             content = re.sub(r"^(?:幻灯片标题|标题|Title)[：:]\s*", "", s, flags=re.I)
         elif re.match(r"^(?:演讲备注|备注|Notes?)[：:]", s, re.I):
             is_notes = True
+            in_notes_section = True
             content = re.sub(r"^(?:演讲备注|备注|Notes?)[：:]\s*", "", s, flags=re.I)
+            if not content:
+                continue
 
         blk_issues, pcnt = _audit_ppt_text_block(
             text=content,
@@ -2566,13 +2910,18 @@ def collect_target_files(target: Path, profile: str) -> list[Path]:
     else:
         want_exts = {".md"}
 
+    skip_names = (
+        SKIP_LEDGER_NAMES - {"README.md"}
+        if profile in {"showcase_zh", "resume_brief"}
+        else SKIP_LEDGER_NAMES
+    )
     collected: list[Path] = []
     for p in sorted(target.rglob("*")):
         if not p.is_file():
             continue
         if set(p.relative_to(target).parts) & SKIP_DIRS:
             continue
-        if p.name in SKIP_LEDGER_NAMES or p.name.startswith(("compute_", "step", "test_")):
+        if p.name in skip_names or p.name.startswith(("compute_", "step", "test_")):
             continue
         if p.suffix.lower() in want_exts:
             collected.append(p)

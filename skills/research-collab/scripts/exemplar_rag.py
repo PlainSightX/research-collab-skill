@@ -69,18 +69,38 @@ _EN_ACRONYM_RE = re.compile(r"\b[A-Z][A-Za-z0-9-]{2,14}\b")
 
 # Phrase-chunking delimiters for unsegmented Chinese prose ([BUG-7] fix):
 # split on functional prepositions, conjunctions, particles, and reporting verbs
-# BEFORE extracting repeated technical N-grams so slices never straddle grammar boundaries.
+# BEFORE extracting repeated technical N-grams, guarding single-char particles
+# against slicing bound technical morphemes (e.g. 地表/地形/陆地, 饱和, 对称/对流, 在线, 过拟合, 自由度, 指令).
 _CJK_FUNCTION_BOUNDARY_RE = re.compile(
     r"(?:需指出的是|值得注意的是|目前尚不清楚|尚不清楚|结果表明|分析表明|观测表明|"
     r"基于|通过|采用|利用|结合|针对|围绕|按照|依据|根据|由于|因为|因此|然而|此外|"
-    r"同时|其中|以及|或者|并且|不仅|而且|对于|关于|相对|随着|伴随|进入|置于|纳入|"
+    r"同时|其中|以及|或者|并且|不仅|而且|对于|关于|相对于|随着|伴随|进入|置于|纳入|"
     r"剔除|排除|表明|显示|说明|揭示|证实|印证|反映|意味着|提示|存在|具有|呈现|"
     r"处于|位于|介于|达到|高达|低于|高于|优于|次于|保持|完成|展开|进行|实现|发生|"
     r"出现|作为|充当|源于|来自|导致|迫使|使得|避免|防止|无需|不作|未达|尚不能|"
     r"可以|能够|可能|主要|显著|明显|进一步|分别|统一|定量|有效|严格|直接|完全|"
     r"共同|不同|相同|一致|如下|如图|见图|见表|本章|本文|本研究|该研究|上述|"
     r"这一|这种|这些|各个|每段|"
-    r"在|从|对|与|和|及|或|的|地|得|了|着|过|将|把|被|使|令|由|较)"
+    r"(?<![潜存内驻外实所健])在(?![线场位职世])|"
+    r"(?<![服顺遵主依])从(?![属容事])|"
+    r"(?<![相绝配成比反非不])对(?![称流比照齐象数偶应抗话接焦])|"
+    r"(?<![参赋赠给])与|"
+    r"(?<![饱调温亲柔总求加中混谐])和(?![平风谐])|"
+    r"(?<![普涉提触危波顾企])及|"
+    r"(?<!或)或(?!许)|"
+    r"的|"
+    r"(?<![陆极盆山湿草林耕场基实落本异局天海工农驻])地(?![表图面域区形质下球带点位基层貌转磁址温气块震幔壳铁])|"
+    r"(?<![获取赢测求所不见记难值懂使免])得(?![到出益知分失体当意罪])|"
+    r"了|"
+    r"着(?![色陆落手重眼急])|"
+    r"(?<![通经超略越穿跨绕闪])过(?![程滤渡拟载调剩热冷饱期错失境])|"
+    r"(?<![麻少中上准])将(?![来军近])|"
+    r"(?<![握火刀手])把(?![手握持控柄])|"
+    r"(?<![植覆地棉])被(?![动害告])|"
+    r"(?<![假即纵出大公行驱指促迫致])使(?![用命者节劲])|"
+    r"(?<![指口命法军时夏冬禁通])令(?![牌人])|"
+    r"(?<![自路理原缘来经事])由(?![来此于衷])|"
+    r"(?<![比计校])较)"
 )
 
 _STOP_CJK_EXACT = frozenset(
@@ -98,8 +118,32 @@ _STOP_CJK_EXACT = frozenset(
     }
 )
 
-_LATEX_HEADING_RE = re.compile(r"^\\(?:chapter|(?:sub)*section)\*?\{([^}]*)\}(.*)$")
+_LATEX_HEADING_CMD_RE = re.compile(r"^\\(?:chapter|(?:sub)*section)\*?\{")
+_LATEX_COMMENT_RE = re.compile(r"(?:^|(?<=[^\\]))(?:\\\\)*%.*$", flags=re.MULTILINE)
 _LIST_ITEM_RE = re.compile(r"^(?:[-*+]|\d+[.)]|[①②③④⑤⑥⑦⑧⑨⑩]|\\item\b)\s*(.*)$")
+
+
+def parse_latex_heading_line(s: str) -> tuple[str, str] | None:
+    """Parse `\\chapter*?{...}` or `\\(sub)*section*?{...}` supporting nested curly braces."""
+    m = _LATEX_HEADING_CMD_RE.match(s)
+    if not m:
+        return None
+    i = m.end()
+    depth = 1
+    start = i
+    while i < len(s) and depth > 0:
+        ch = s[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return s[start:i].strip(), s[i + 1 :].strip()
+        i += 1
+    return s[start:].strip(), ""
 
 
 def sha256_path(path: Path) -> str:
@@ -120,7 +164,7 @@ def read_document_text(path: Path) -> str:
     if suffix in {".md", ".txt", ".tex"}:
         raw = path.read_text(encoding="utf-8", errors="replace")
         if suffix == ".tex":
-            raw = re.sub(r"(?<!\\)%.*$", "", raw, flags=re.MULTILINE)
+            raw = _LATEX_COMMENT_RE.sub("", raw)
         return raw
     if suffix == ".pdf":
         try:
@@ -342,12 +386,12 @@ def split_into_paragraphs(raw: str) -> list[tuple[str, str]]:
             heading = s.lstrip("#").strip() or heading
             continue
 
-        # LaTeX \chapter / \section / \subsection headings
-        m_tex = _LATEX_HEADING_RE.match(s)
-        if m_tex:
+        # LaTeX \chapter / \section / \subsection headings (nested-brace safe)
+        tex_hdr = parse_latex_heading_line(s)
+        if tex_hdr is not None:
             flush_buf()
-            heading = m_tex.group(1).strip() or heading
-            trailing = m_tex.group(2).strip()
+            heading = tex_hdr[0] or heading
+            trailing = tex_hdr[1]
             if trailing:
                 buf.append(trailing)
             continue
