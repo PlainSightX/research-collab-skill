@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import posixpath
 import re
 import struct
@@ -75,7 +76,7 @@ _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 # [INVARIANT] Negative interval: e.g. `-15 to -20`, `−1.20 至 −2.40`, `-10 ~ -18`
 _NEG_RANGE_RE = re.compile(
-    r"(?<![\dA-Za-z])([−-]\d+(?:\.\d+)?)\s*(?:to|至|到|~|～|–|—)\s*([−-]\d+(?:\.\d+)?)(?![\d])",
+    r"(?<![\dA-Za-z])([−-]\d+(?:\.\d+)?)\s*(?:to|至|到|~|～|〜|–|—)\s*([−-]\d+(?:\.\d+)?)(?![\d])",
     flags=re.IGNORECASE,
 )
 
@@ -86,7 +87,9 @@ _NEG_ZERO_RE = re.compile(
 )
 
 # [BUG-4 FIX] Case-aware resampling discrete floor p-value regex paired with analytic-test context check
-_FLOOR_P_RE = re.compile(r"(?<![A-Za-z0-9_])([pP])\$?\s*[=≤]\s*0\.00(?:0[1-9]|[12]5)\b")
+_FLOOR_P_RE = re.compile(
+    r"(?<![A-Za-z0-9_])([pP])\$?\s*[=≤]\s*(?:0\.00(?:0[1-9]|[12]5)|[1-9](?:\.0+)?[eE][−-]0?4)\b"
+)
 _ANALYTIC_EXACT_CONTEXT_RE = re.compile(
     r"(?:Fisher|binomial|hypergeometric|chi-square|exact\s+test|analytic|精确检验|精确二项|二项检验|超几何|解析精确|解析检验)",
     flags=re.IGNORECASE,
@@ -131,15 +134,26 @@ _ZH_FOUR_DIGIT_COMMA_RE = re.compile(
 _PROP_DIFF_PCT_RE = re.compile(
     r"(?:占比|份额|比例|准确率|命中率|召回率|通过率|覆盖率|错误率)(?:相差|差值(?:为|达)?|之差(?:为|达)?)\s*(\d+(?:\.\d+)?)\s*%"
 )
-_PAIR_PCT_ARROW_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%\s*(?:→|->|至|到|降至|升至)\s*(\d+(?:\.\d+)?)\s*%")
-_PAIR_PCT_FROM_TO_RE = re.compile(r"(?:由|从)\s*(\d+(?:\.\d+)?)\s*%\s*(?:降至|升至|变为|到|至)\s*(\d+(?:\.\d+)?)\s*%")
-_CHANGE_PCT_RE = re.compile(
-    r"(下降|降低|减少|回落|下滑|提升|提高|增加|上升|相差|高出|低出|改善)(?:仅|了|约|达)?\s*(\d+(?:\.\d+)?)\s*%"
+_OPT_INLINE_PAREN_PAT = r"(?:\s*[（(][^（）()\n]{1,40}[）)])?"
+_PCT_TRANSITION_TO_PAT = (
+    r"(?:→|->|(?:下降|降低|减少|缩减|回落|下滑|提升|提高|上升|增加|增长)?(?:至|到)|降至|升至|变为)"
 )
-_DOWNWARD_CHANGE_VERBS = frozenset({"下降", "降低", "减少", "回落", "下滑", "低出"})
-_UPWARD_CHANGE_VERBS = frozenset({"提升", "提高", "增加", "上升", "高出"})
+_PAIR_PCT_ARROW_RE = re.compile(
+    rf"(\d+(?:\.\d+)?)\s*%{_OPT_INLINE_PAREN_PAT}\s*{_PCT_TRANSITION_TO_PAT}\s*(?:约|近)?\s*(\d+(?:\.\d+)?)\s*%"
+)
+_PAIR_PCT_FROM_TO_RE = re.compile(
+    rf"(?:由|从|自)\s*(?:约|近)?\s*(\d+(?:\.\d+)?)\s*%{_OPT_INLINE_PAREN_PAT}\s*{_PCT_TRANSITION_TO_PAT}\s*(?:约|近)?\s*(\d+(?:\.\d+)?)\s*%"
+)
+_CHANGE_PCT_RE = re.compile(
+    r"(下降|降低|减少|缩减|下跌|回落|下滑|提升|提高|增加|增长|上升|相差|高出|低出|改善)(?:了)?(?:仅)?(?:约|达|近|逾)?\s*(\d+(?:\.\d+)?)\s*%"
+)
+_DOWNWARD_CHANGE_VERBS = frozenset({"下降", "降低", "减少", "缩减", "下跌", "回落", "下滑", "低出"})
+_UPWARD_CHANGE_VERBS = frozenset({"提升", "提高", "增加", "增长", "上升", "高出"})
 _EXPLICIT_PP_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:个百分点|pp\b)", flags=re.IGNORECASE)
 _TRAILING_PP_UNIT_RE = re.compile(r"^\s*(?:[（(]?\s*(?:个百分点|pp\b))", flags=re.IGNORECASE)
+_INNER_METRIC_TRANSITION_RE = re.compile(
+    r"(?:由|从|自)\s*(?:约|近)?\s*\d|\d\s*(?:→|->)|\d[^，,；;（）()\n]{0,16}(?:降至|升至|变为|(?:下降|降低|减少|提升|提高|上升|增加|增长)(?:至|到))"
+)
 _SAME_SUBJECT_AFTER_COMMA_RE = re.compile(
     r"^(?:(?:即|仅|约|共|且|并|进而|从而|相当于|意味着|对应|累计|平均|总体|整体|合计|该指标|其|"
     r"显著|大幅|小幅|微幅|略微|略|进一步|明显|实际|净|直接)\s*)*"
@@ -420,15 +434,33 @@ _SEC_NUM_PREFIX_RE = re.compile(
 
 _TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$")
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
-_METRIC_UNIT_PAT = (
-    r"(?:%|pp|°C|℃|°|km|m/s|m|cm|mm|hPa|Pa|W/m2|W|J|Hz|GHz|s|ms|us|µs|"
-    r"mg/L|GiB|GB|MB|MiB|KB|TB|K|M|x|×|req/s|ms/tok|tok/s)"
+_METRIC_UNIT_ATOM_PAT = (
+    r"(?:个百分点|%|‰|pp|°[CNSEW]?|℃|km|m/s|mm/d(?:ay)?|cm|mm|m|hPa|kPa|MPa|Pa|"
+    r"W/m[2²]|W|kW|MW|J|kJ|Hz|kHz|MHz|GHz|Sv|dB|psu|"
+    r"s|ms|us|µs|μs|ns|h|hr|d|yr|"
+    r"(?:m|µ|μ)?mol/L|mg/L|g/kg|kg/m[3³]|kg|g|"
+    r"GiB|GB|MB|MiB|KiB|KB|TiB|TB|Gbps|Mbps|kbps|bps|QPS|TPS|IOPS|ops/s|"
+    r"K|M|x|×|req/s|ms/tok|tok/s)(?:[⁻⁺¹²³⁴⁵⁶⁷⁸⁹⁰]+|\^[+-−]?\d+)?"
+)
+_METRIC_UNIT_PAT = rf"{_METRIC_UNIT_ATOM_PAT}(?:\s+{_METRIC_UNIT_ATOM_PAT})*"
+_PVAL_VALUE_PAT = r"(?:0?\.\d+(?:[eE][+-−]?\d+)?|\d+(?:\.\d+)?[eE][+-−]?\d+)"
+_STAT_PREFIX_PAT = (
+    r"(?:(?:Bootstrap|Monte\s+Carlo|Jackknife|IAAFT|Fisher|Wilcoxon|McNemar)\s+"
+    r"|(?:[rRρτtFzχ]\s*=\s*[+-−]?\d+(?:\.\d+)?\s*[,，;；]\s*)+)"
+)
+_METRIC_DIR_PREFIX_PAT = (
+    r"(?:(?:由|从|自|(?:下降|降低|减少|缩减|缩短|下跌|回落|衰减|下滑|上升|升高|增加|增长|提高|提升|扩大|相差|高出|低出|改善)"
+    r"(?:了)?(?:仅)?(?:约|达|近|逾)?)\s*(?:约|近)?\s*)"
+)
+_METRIC_SPAN_CONN_PAT = (
+    r"(?:–|—|-|~|～|〜|to|至|到|×|x|→|->|"
+    r"(?:下降|降低|减少|缩减|回落|下滑|提升|提高|上升|增加|增长)?(?:至|到)|降至|升至|变为)"
 )
 _PURE_METRIC_SPAN_RE = re.compile(
-    rf"^(?:[pP]\s*[=<≤>≥]\s*0?\.\d+(?:[eE][+-−]?\d+)?"
-    rf"(?:\s*[,，;；]\s*[pP]\s*[=<≤>≥]\s*0?\.\d+(?:[eE][+-−]?\d+)?)*"
-    rf"|[+-−]?\d[\d,.]*(?:\s*{_METRIC_UNIT_PAT})?"
-    rf"(?:\s*(?:–|—|-|~|～|to|至|到|×|x|→|->)\s*[+-−]?\d[\d,.]*(?:\s*{_METRIC_UNIT_PAT})?)*)$",
+    rf"^(?:{_STAT_PREFIX_PAT}?[pP]\s*[=<≤>≥]\s*{_PVAL_VALUE_PAT}"
+    rf"(?:\s*[,，;；]\s*(?:{_STAT_PREFIX_PAT})?[pP]\s*[=<≤>≥]\s*{_PVAL_VALUE_PAT})*"
+    rf"|{_METRIC_DIR_PREFIX_PAT}?[+-−]?\d[\d,.]*(?:\s*{_METRIC_UNIT_PAT})?"
+    rf"(?:\s*{_METRIC_SPAN_CONN_PAT}\s*(?:约|近)?\s*[+-−]?\d[\d,.]*(?:\s*{_METRIC_UNIT_PAT})?)*)$",
     flags=re.IGNORECASE,
 )
 
@@ -533,27 +565,46 @@ def resolve_preset_path(preset_arg: str) -> tuple[str, Path]:
     )
 
 
-def discover_project_profile(target: Path, explicit_profile: str = "") -> tuple[Path | None, dict[str, object]]:
-    if explicit_profile:
-        p = Path(explicit_profile).resolve()
-        ws_dir = p.parent.parent if p.parent.name == ".research-collab" else p.parent
-        return ws_dir, load_structured_config(p, label="Project profile")
-
-    start = target.resolve() if target.resolve().is_dir() else target.resolve().parent
-    home = Path.home().resolve()
+def _walk_up_for_workspace(start: Path, home: Path) -> tuple[Path | None, Path | None]:
     cur = start
     fallback_ws_root: Path | None = None
     while True:
         rc_dir = cur / ".research-collab"
         cand = rc_dir / "profile.yaml"
         if cand.is_file():
-            return cur, load_structured_config(cand, label="Project profile")
+            return cur, cand
         if fallback_ws_root is None and (rc_dir / "terminology_ledger.json").is_file():
             fallback_ws_root = cur
         if cur == cur.parent or cur == home or (cur / ".git").exists():
             break
         cur = cur.parent
-    return fallback_ws_root, {}
+    return fallback_ws_root, None
+
+
+def discover_project_profile(target: Path, explicit_profile: str = "") -> tuple[Path | None, dict[str, object]]:
+    if explicit_profile:
+        p = Path(os.path.abspath(explicit_profile))
+        if not p.is_file():
+            p = Path(explicit_profile).resolve()
+        ws_dir = p.parent.parent if p.parent.name == ".research-collab" else p.parent
+        return ws_dir, load_structured_config(p, label="Project profile")
+
+    home = Path.home().resolve()
+    lex_target = Path(os.path.abspath(target))
+    lex_start = lex_target if lex_target.is_dir() else lex_target.parent
+    ws_root, cand = _walk_up_for_workspace(lex_start, home)
+    if cand is not None:
+        return ws_root, load_structured_config(cand, label="Project profile")
+
+    real_target = target.resolve()
+    real_start = real_target if real_target.is_dir() else real_target.parent
+    if real_start != lex_start:
+        real_ws_root, real_cand = _walk_up_for_workspace(real_start, home)
+        if real_cand is not None:
+            return real_ws_root, load_structured_config(real_cand, label="Project profile")
+        if ws_root is None:
+            ws_root = real_ws_root
+    return ws_root, {}
 
 
 def _merge_layer_rhythm(dst: dict[str, object], layer_cfg: dict[str, object]) -> None:
@@ -606,10 +657,16 @@ def resolve_effective_config(
         if isinstance(raw_sub, dict):
             sub_cfg = raw_sub
     elif scope_arg in {"auto", "project"} and ws_root is not None and isinstance(subscopes, dict):
-        try:
-            rel_target = target.resolve().relative_to(ws_root).as_posix()
-        except ValueError:
-            rel_target = ""
+        rel_target = ""
+        for cand_t, cand_ws in (
+            (Path(os.path.abspath(target)), Path(os.path.abspath(ws_root))),
+            (target.resolve(), ws_root.resolve()),
+        ):
+            try:
+                rel_target = cand_t.relative_to(cand_ws).as_posix()
+                break
+            except ValueError:
+                continue
         best_prefix_len = -1
         for sname, sbody in subscopes.items():
             if not isinstance(sbody, dict):
@@ -623,11 +680,19 @@ def resolve_effective_config(
                     matched_subscope_name = str(sname)
                     sub_cfg = sbody
 
-    effective_preset_arg = preset_arg
-    if not effective_preset_arg and scope_arg != "pack":
-        effective_preset_arg = str(sub_cfg.get("preset") or proj_cfg.get("preset") or "")
-    if not effective_preset_arg and profile:
+    eff_subprofile = str(sub_cfg.get("subprofile") or proj_cfg.get("subprofile") or "") if scope_arg != "pack" else ""
+
+    raw_preset_choice = preset_arg.strip()
+    if not raw_preset_choice and scope_arg != "pack":
+        raw_preset_choice = str(sub_cfg.get("preset") or proj_cfg.get("preset") or "").strip()
+    if raw_preset_choice.lower() == "none":
+        effective_preset_arg = ""
+    elif raw_preset_choice:
+        effective_preset_arg = raw_preset_choice
+    elif profile:
         effective_preset_arg = DEFAULT_PRESET_BY_PROFILE.get(profile, "")
+    else:
+        effective_preset_arg = ""
 
     preset_name = "none"
     preset_cfg: dict[str, object] = {}
@@ -641,10 +706,16 @@ def resolve_effective_config(
     if terminology_arg:
         term_cfg = load_structured_config(Path(terminology_arg), label="Terminology ledger")
     elif scope_arg != "pack" and ws_root is not None:
-        auto_term_path = ws_root / ".research-collab" / "terminology_ledger.json"
-        if auto_term_path.is_file():
-            term_cfg = load_structured_config(auto_term_path, label="Terminology ledger")
+        cfg_term_rel = str(sub_cfg.get("terminology_ledger") or proj_cfg.get("terminology_ledger") or "").strip()
+        if cfg_term_rel:
+            cfg_term_path = Path(cfg_term_rel) if Path(cfg_term_rel).is_absolute() else (ws_root / cfg_term_rel)
+            term_cfg = load_structured_config(cfg_term_path, label="Terminology ledger")
             auto_term_loaded = True
+        else:
+            auto_term_path = ws_root / ".research-collab" / "terminology_ledger.json"
+            if auto_term_path.is_file():
+                term_cfg = load_structured_config(auto_term_path, label="Terminology ledger")
+                auto_term_loaded = True
 
     protected_terms: list[str] = [
         *list(preset_cfg.get("protected_terms", [])),  # type: ignore[arg-type]
@@ -681,6 +752,7 @@ def resolve_effective_config(
         "banned_calques_zh": banned_calques,
         "banned_plot_labels_en": banned_plot_labels,
         "sentence_rhythm_zh": rhythm_cfg,
+        "subprofile": eff_subprofile,
     }
 
 
@@ -712,6 +784,41 @@ def _has_unclosed_open_paren(text: str) -> bool:
     return depth > 0
 
 
+def _extract_outer_parentheticals(text: str) -> list[str]:
+    spans: list[str] = []
+    depth = 0
+    start = -1
+    for idx_ch, ch in enumerate(text):
+        if ch in "（(":
+            if depth == 0:
+                start = idx_ch + 1
+            depth += 1
+        elif ch in "）)" and depth > 0:
+            depth -= 1
+            if depth == 0 and start >= 0:
+                spans.append(text[start:idx_ch])
+                start = -1
+    return spans
+
+
+def _extract_head_metric_subject(clause_prefix: str) -> str:
+    last_seg = re.split(r"[,，;；：:]", clause_prefix)[-1]
+    last_seg = re.sub(r"（[^（）]*）|\([^()]*\)", "", last_seg).strip()
+    last_seg = re.sub(r"^\s*当.+?时\s*", "", last_seg)
+    last_seg = re.split(
+        r"(?:场景下|环境下|条件下|情况下|配置下|并发下|负载下|实验中|压测中|测试中|诊断中|分析中|"
+        r"基准上|数据集上|子集上|集上|集中|中(?=后者|前者)|使得|导致|迫使)",
+        last_seg,
+    )[-1].strip()
+    last_seg = re.sub(r"^(?:当|若|如果|一旦|随着|在|使|令|让|把|将)\s*", "", last_seg)
+    last_seg = re.sub(
+        r"(?:仅|约|共|已|均|分别|累计|平均|总体|整体|合计|显著|大幅|小幅|微幅|略微|略|进一步|明显|实际|净|直接|由|从|自|在|为)\s*$",
+        "",
+        last_seg,
+    ).strip()
+    return last_seg
+
+
 def _can_pair_pct_and_change(
     sub_clause: str,
     p_start: int,
@@ -725,6 +832,8 @@ def _can_pair_pct_and_change(
     if not (p_end <= c_start or c_end <= p_start):
         return False
 
+    head_subject = _extract_head_metric_subject(sub_clause[:p_start])
+
     def _matches_same_subject(fragment: str) -> bool:
         clean = fragment.strip()
         if _SAME_SUBJECT_AFTER_COMMA_RE.match(clean):
@@ -734,8 +843,10 @@ def _can_pair_pct_and_change(
             "",
             clean,
         ).strip()
-        immediate_prev_clause = re.split(r"[,，]", sub_clause[:p_start])[-1]
-        return len(noun_cand) >= 2 and noun_cand in immediate_prev_clause
+        noun_cand = re.sub(r"^(?:故|因此|所以|从而|进而|即|表明|说明|意味着|判定)+\s*", "", noun_cand).strip()
+        if head_subject in {"", "后者", "前者", "其"} or len(head_subject) < 2 or len(noun_cand) < 2:
+            return False
+        return noun_cand == head_subject or head_subject.endswith(noun_cand) or noun_cand.endswith(head_subject)
 
     if c_end <= p_start:
         # Change phrase precedes `a% -> b%`: only pair when `a% -> b%` is an immediate parenthetical
@@ -743,6 +854,20 @@ def _can_pair_pct_and_change(
         gap = sub_clause[c_end:p_start]
         if _IMMEDIATE_PRE_PAIR_GAP_RE.match(gap):
             return True
+        m_pre_paren = re.match(r"^\s*[（(]\s*([^（）(),，;；]{1,18})\s*$", gap)
+        if m_pre_paren:
+            qual = m_pre_paren.group(1).strip()
+            if re.match(r"^(?:在)?[^（）()]{1,12}(?:集|上|中|下|内|端|侧)$", qual):
+                return True
+            c_head = _extract_head_metric_subject(sub_clause[:c_start])
+            if (
+                c_head not in {"", "后者", "前者", "其"}
+                and len(c_head) >= 2
+                and len(qual) >= 2
+                and (qual == c_head or c_head.endswith(qual) or qual.endswith(c_head))
+            ):
+                return True
+            return False
         if _has_unclosed_open_paren(sub_clause[:c_start]) and not re.search(r"[）)]", gap):
             if re.match(r"^\s*[,，;；]\s*(?:即|其中|原为?)?\s*$", gap):
                 return True
@@ -765,6 +890,8 @@ def _can_pair_pct_and_change(
         before_open = stripped_balanced[: m_open.start()]
         inside_open = stripped_balanced[m_open.end() :]
         if not before_open.strip():
+            if _INNER_METRIC_TRANSITION_RE.search(inside_open):
+                return False
             tail = re.split(r"[,，;；]", inside_open)[-1]
             return _matches_same_subject(tail)
         return False
@@ -784,13 +911,13 @@ def _can_pair_pct_and_change(
 
 def check_percent_vs_pp_confusion(line: str, line_no: int, file_rel: str) -> list[dict[str, object]]:
     issues: list[dict[str, object]] = []
-    seen_spans: set[str] = set()
+    seen_prop_spans: set[tuple[int, int]] = set()
 
     for m in _PROP_DIFF_PCT_RE.finditer(line):
         if _TRAILING_PP_UNIT_RE.match(line[m.end() :]):
             continue
         snip = m.group(0)
-        seen_spans.add(snip)
+        seen_prop_spans.add((m.start(), m.end()))
         issues.append(
             {
                 "severity": "FAIL",
@@ -802,7 +929,10 @@ def check_percent_vs_pp_confusion(line: str, line_no: int, file_rel: str) -> lis
             }
         )
 
-    for sub_clause in re.split(r"[。！？!?；;\n]|[,，]\s*(?:同时|此外|而且|并且|另外|然而|但是|但)", line):
+    seen_clause_changes: set[tuple[int, int, int]] = set()
+    for clause_idx, sub_clause in enumerate(
+        re.split(r"[。！？!?；;\n]|[,，]\s*(?:同时|此外|而且|并且|另外|然而|但是|但)", line)
+    ):
         pairs: list[tuple[int, int, float, float]] = []
         for pat in (_PAIR_PCT_ARROW_RE, _PAIR_PCT_FROM_TO_RE):
             for pm in pat.finditer(sub_clause):
@@ -830,9 +960,10 @@ def check_percent_vs_pp_confusion(line: str, line_no: int, file_rel: str) -> lis
                     continue
                 rel_diff = (pp_diff / a) * 100.0
                 if abs(pp_diff - delta) <= tol and abs(rel_diff - delta) > rel_separation:
-                    snip = cm.group(0)
-                    if snip not in seen_spans:
-                        seen_spans.add(snip)
+                    hit_key = (clause_idx, cm.start(), cm.end())
+                    if hit_key not in seen_clause_changes:
+                        seen_clause_changes.add(hit_key)
+                        snip = cm.group(0)
                         issues.append(
                             {
                                 "severity": "FAIL",
@@ -1827,7 +1958,7 @@ def audit_prose_file(
             and not stripped.startswith((">", "[对应"))
             and not is_standalone_caption
         ):
-            for pm in re.findall(r"[（(]([^（）()]+)[）)]", line):
+            for pm in _extract_outer_parentheticals(line):
                 if len(_CJK_RE.findall(pm)) >= max_paren or len(pm) >= max_paren * 3:
                     long_parens += 1
                     issues.append(
@@ -2142,7 +2273,7 @@ def _eval_ast_expr(
         if structural_issues is not None and len(neg_slots) >= 2:
             for (i1, sym1), (i2, sym2) in zip(neg_slots, neg_slots[1:]):
                 sep = const_between_slots.get((i1, i2), "").strip().lower()
-                if sep in {"to", "至", "到", "~", "～", "–", "—"} and _LO_NAME_RE.match(sym1) and _HI_NAME_RE.match(sym2):
+                if sep in {"to", "至", "到", "~", "～", "〜", "–", "—"} and _LO_NAME_RE.match(sym1) and _HI_NAME_RE.match(sym2):
                     structural_issues.append(
                         (
                             "ascending_negative_interval",
@@ -2570,7 +2701,15 @@ def _load_ooxml_rels(zf: zipfile.ZipFile, part_path: str) -> dict[str, tuple[str
 
 
 _SLIDE_LEADING_ORDINAL_RE = re.compile(
-    r"^\s*(?:[-*+•]\s*)?(?:(?:\d+\.)+\s*|\d+[.、)]\s*|[（(]\d+[）)]\s*)"
+    r"^\s*(?:[-*+•]\s*)?(?:"
+    r"第\s*\d+\s*[章节页部分项步条]\s*"
+    r"|(?:Slide|Part|Section)\s+\d+\b[:：.\s-]*"
+    r"|(?:\d+\.)+\d+\s+(?![A-Za-z%°℃µμ]|(?:倍|次|个|项|路|轮|组|台|卡|核)\b)"
+    r"|(?:\d+\.)+\s+"
+    r"|\d+[.、)]\s+"
+    r"|[（(]\d+[）)]\s*"
+    r")",
+    flags=re.IGNORECASE,
 )
 
 
@@ -2611,7 +2750,7 @@ def _audit_ppt_text_block(
         )
 
     if not is_notes:
-        for m_pct in _PPT_TWO_DEC_PCT_RE.finditer(text):
+        for m_pct in _PPT_TWO_DEC_PCT_RE.finditer(sanitized_text):
             issues.append(
                 {
                     "severity": "FAIL",
@@ -3041,6 +3180,62 @@ def audit_pptx_archive(
     return issues, {"file": file_rel, "slides_audited": slides_audited}
 
 
+def _detect_yaml_frontmatter_end_line(lines: list[str]) -> int:
+    """Return 1-based line number of closing `---` if `lines` begins with a YAML frontmatter block, else 0."""
+    first_idx = -1
+    for idx0, rl in enumerate(lines):
+        if rl.lstrip("\ufeff").strip():
+            first_idx = idx0
+            break
+    if first_idx < 0 or lines[first_idx].lstrip("\ufeff").strip() != "---":
+        return 0
+
+    yaml_keys: set[str] = set()
+    for j in range(first_idx + 1, len(lines)):
+        fl = lines[j]
+        fs = fl.strip()
+        if not fs:
+            continue
+        if fs in {"---", "..."}:
+            if not yaml_keys:
+                return 0
+            after_lines = [l.strip() for l in lines[j + 1 :] if l.strip()]
+            if yaml_keys <= {"title", "notes", "note"}:
+                if "notes" in yaml_keys or "note" in yaml_keys or not after_lines:
+                    return 0
+                if any(re.match(r"^(?:title|notes?)\s*:", al, re.I) for al in after_lines[:4]):
+                    return 0
+            return j + 1
+        if fl.startswith((" ", "\t")) and yaml_keys:
+            continue
+        if yaml_keys and re.match(r"^-\s+\S", fs):
+            continue
+        if fs.startswith("#"):
+            if yaml_keys and not re.match(r"^#{1,6}\s+.*[\u4e00-\u9fff]", fs):
+                continue
+            return 0
+        m_yk = re.match(r"^([a-z_][a-z0-9_-]*)\s*:", fs)
+        if m_yk:
+            yaml_keys.add(m_yk.group(1))
+            continue
+        return 0
+    return 0
+
+
+_PPT_MD_NOTES_HEADING_RE = re.compile(
+    r"^#{1,6}\s*\*{0,2}\s*(?:演讲备注|讲稿备注|备注|Speaker\s+Notes?|Notes?)\s*\*{0,2}\s*[：:]?\s*$",
+    flags=re.IGNORECASE,
+)
+_PPT_MD_NOTES_INLINE_RE = re.compile(
+    r"^(?:>\s*)?(?:[-*+•]\s*)?\*{0,2}(?:演讲备注|讲稿备注|备注|Speaker\s+Notes?|Notes?)\*{0,2}\s*[：:]\s*\*{0,2}\s*(.*)$",
+    flags=re.IGNORECASE,
+)
+_PPT_MD_TITLE_INLINE_RE = re.compile(
+    r"^(?:[-*+•]\s*)?\*{0,2}(?:幻灯片标题|标题|Slide\s+Title|Title)\*{0,2}\s*[：:]\s*\*{0,2}\s*(.*)$",
+    flags=re.IGNORECASE,
+)
+
+
 def audit_ppt_markdown_script(
     path: Path,
     file_rel: str,
@@ -3050,11 +3245,14 @@ def audit_ppt_markdown_script(
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     """Audit a Markdown slide outline (`# Title` / `标题：` + body + `备注：` / `Notes:`) under `ppt_zh`."""
     raw = path.read_text(encoding="utf-8", errors="replace")
+    raw_lines = raw.splitlines()
+    frontmatter_end_line = _detect_yaml_frontmatter_end_line(raw_lines)
     issues: list[dict[str, object]] = []
     max_slide_nums = int((rhythm_cfg or {}).get("max_numbers_per_slide", 6))
     slide_no = 1
-    slide_start_line = 1
+    slide_start_line = frontmatter_end_line + 1
     has_slide_content = False
+    has_slide_title = False
     visible_pvals = 0
     visible_nums = 0
     in_notes_section = False
@@ -3088,7 +3286,20 @@ def audit_ppt_markdown_script(
                 }
             )
 
-    for idx, raw_line in enumerate(raw.splitlines(), start=1):
+    def _advance_to_next_slide(next_start_line: int) -> None:
+        nonlocal slide_no, slide_start_line, has_slide_content, has_slide_title, visible_pvals, visible_nums, in_notes_section
+        _flush_slide_aggregates()
+        slide_no += 1
+        slide_start_line = next_start_line
+        has_slide_content = False
+        has_slide_title = False
+        visible_pvals = 0
+        visible_nums = 0
+        in_notes_section = False
+
+    for idx, raw_line in enumerate(raw_lines, start=1):
+        if idx <= frontmatter_end_line:
+            continue
         s_fence = raw_line.strip()
         if s_fence.startswith(("```", "~~~")):
             in_code_fence = not in_code_fence
@@ -3117,14 +3328,27 @@ def audit_ppt_markdown_script(
             continue
         if s == "---":
             if has_slide_content:
-                _flush_slide_aggregates()
-                slide_no += 1
-                slide_start_line = idx + 1
-                has_slide_content = False
-                visible_pvals = 0
-                visible_nums = 0
-                in_notes_section = False
+                _advance_to_next_slide(idx + 1)
             continue
+
+        if _PPT_MD_NOTES_HEADING_RE.match(s):
+            if not has_slide_content:
+                slide_start_line = idx
+                has_slide_content = True
+            in_notes_section = True
+            continue
+
+        m_h1 = re.match(r"^#\s+(.+)$", s)
+        m_subh = re.match(r"^#{2,6}\s+(.+)$", s) if m_h1 is None else None
+        m_title_lbl = _PPT_MD_TITLE_INLINE_RE.match(s) if (m_h1 is None and m_subh is None) else None
+        m_notes_lbl = (
+            _PPT_MD_NOTES_INLINE_RE.match(s)
+            if (m_h1 is None and m_subh is None and m_title_lbl is None)
+            else None
+        )
+
+        if (m_h1 is not None or m_title_lbl is not None) and has_slide_title:
+            _advance_to_next_slide(idx)
 
         if not has_slide_content:
             slide_start_line = idx
@@ -3133,20 +3357,28 @@ def audit_ppt_markdown_script(
         is_title = False
         is_notes = in_notes_section
         content = s
-        if s.startswith("#"):
+        if m_h1 is not None:
+            has_slide_title = True
             is_title = True
             is_notes = False
             in_notes_section = False
-            content = s.lstrip("#").strip()
-        elif re.match(r"^(?:幻灯片标题|标题|Title)[：:]", s, re.I):
+            content = m_h1.group(1).strip()
+        elif m_subh is not None:
+            has_slide_title = True
             is_title = True
             is_notes = False
             in_notes_section = False
-            content = re.sub(r"^(?:幻灯片标题|标题|Title)[：:]\s*", "", s, flags=re.I)
-        elif re.match(r"^(?:演讲备注|备注|Notes?)[：:]", s, re.I):
+            content = m_subh.group(1).strip()
+        elif m_title_lbl is not None:
+            has_slide_title = True
+            is_title = True
+            is_notes = False
+            in_notes_section = False
+            content = m_title_lbl.group(1).strip()
+        elif m_notes_lbl is not None:
             is_notes = True
             in_notes_section = True
-            content = re.sub(r"^(?:演讲备注|备注|Notes?)[：:]\s*", "", s, flags=re.I)
+            content = m_notes_lbl.group(1).strip()
             if not content:
                 continue
 
@@ -3165,7 +3397,8 @@ def audit_ppt_markdown_script(
         visible_nums += ncnt
 
     _flush_slide_aggregates()
-    slides_audited = 0 if not raw.strip() else (slide_no if has_slide_content else max(0, slide_no - 1))
+    has_post_frontmatter_text = any(l.strip() for l in raw_lines[frontmatter_end_line:])
+    slides_audited = 0 if not has_post_frontmatter_text else (slide_no if has_slide_content else max(0, slide_no - 1))
     return issues, {"file": file_rel, "slides_audited": slides_audited}
 
 
@@ -3282,11 +3515,12 @@ def main() -> int:
                     rhythm_cfg=rhythm_cfg,
                 )
         else:
+            eff_subprofile = args.subprofile or str(f_cfg.get("subprofile") or "")
             iss, met = audit_prose_file(
                 fpath,
                 rel,
                 args.profile,
-                args.subprofile,
+                eff_subprofile,
                 f_scope,
                 automaton,
                 rhythm_cfg,
@@ -3298,7 +3532,12 @@ def main() -> int:
 
     unique_scopes = list(dict.fromkeys(file_scopes))
     unique_presets = list(dict.fromkeys(file_presets))
-    resolved_scope = unique_scopes[0] if len(unique_scopes) == 1 else top_scope
+    if len(unique_scopes) == 1:
+        resolved_scope = unique_scopes[0]
+    elif top_scope == "pack" and any(sc != "pack" for sc in unique_scopes):
+        resolved_scope = "project"
+    else:
+        resolved_scope = top_scope
     preset_name = (
         unique_presets[0]
         if len(unique_presets) == 1

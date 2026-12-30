@@ -1925,3 +1925,247 @@ def test_showcase_long_parenthetical_backtick_metrics_and_zeroconf_autoload(tmp_
     ms_pack_data = json.loads(rep_ms_pack.read_text(encoding="utf-8"))
     assert ms_pack_data["preset"] == "stem-research-and-thesis"
     assert [i["snippet"] for i in ms_pack_data["issues"]] == ["物理脉络"]
+
+
+def test_adversarial_percent_pp_nested_parens_compound_verbs_and_head_subjects(tmp_path: Path) -> None:
+    # 1. Nested parentheticals inside `a% -> b%`, compound directional verbs, multi-char modifiers, and scope-qualified pre-pairs
+    fn_cases = [
+        ("准确率由 92.4%（训练集 95.0%）降至 88.8%，下降 3.60%。\n", "下降 3.60%"),
+        ("准确率由约 92.4% 降至约 88.8%，下降 3.60%。\n", "下降 3.60%"),
+        ("准确率从 92.4% 下降至 88.8%（下降 3.60%）。\n", "下降 3.60%"),
+        ("发生率由 46.88% 提升至 62.50%（增长 15.62%）。\n", "增长 15.62%"),
+        ("准确率由 92.4% 降至 88.8%（下降了约 3.60%）。\n", "下降了约 3.60%"),
+        ("准确率下降 3.60%（测试集由 92.4% 降至 88.8%）。\n", "下降 3.60%"),
+        ("准确率下降 3.60%（自 92.4% 降至 88.8%）。\n", "下降 3.60%"),
+        ("准确率由 92.4% 降至 88.8%（超出 2.0 pp 门限，故判定准确率下降 3.60% 不可接受）。\n", "下降 3.60%"),
+    ]
+    for idx, (text, expected_snip) in enumerate(fn_cases):
+        f_bad = tmp_path / f"adv_pp_fn_{idx}.md"
+        f_bad.write_text(text, encoding="utf-8")
+        rep_bad = tmp_path / f"rep_adv_pp_fn_{idx}.json"
+        rc_bad = run_cli(
+            str(AUDIT_SCRIPT),
+            "--profile",
+            "showcase_zh",
+            "--scope",
+            "global",
+            "--target",
+            str(f_bad),
+            "--output",
+            str(rep_bad),
+            "--strict",
+        )
+        assert rc_bad.returncode == 1, text
+        issues = json.loads(rep_bad.read_text(encoding="utf-8"))["issues"]
+        assert [i["rule"] for i in issues] == ["percent_vs_percentage_point_confusion"], issues
+        assert issues[0]["snippet"] == expected_snip
+
+    # 2. Inner non-`%` metric transitions inside parens and prepositional-frame substring traps -> 0 false positives
+    fp_doc = tmp_path / "adv_pp_fp.md"
+    fp_doc.write_text(
+        "缓存命中率由 90% 降至 80%（吞吐量由 100 req/s 降至 90 req/s，下降 10%）。\n"
+        "缓存命中率由 90% 降至 80%（吞吐量从 200 req/s 降至 180 req/s，大幅下降 10%）。\n"
+        "在高尾延迟场景下缓存命中率由 90% 降至 80%，尾延迟下降 10%。\n"
+        "写入吞吐与缓存命中率中后者由 90% 降至 80%，写入吞吐下降 10%。\n"
+        "请求耗时下降 10%（缓存命中率由 90% 降至 80%）。\n"
+        "当缓存命中率由 90% 降至 80% 时，尾延迟下降 10%。\n",
+        encoding="utf-8",
+    )
+    rep_fp = tmp_path / "rep_adv_pp_fp.json"
+    rc_fp = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--scope",
+        "pack",
+        "--target",
+        str(fp_doc),
+        "--output",
+        str(rep_fp),
+        "--strict",
+    )
+    assert rc_fp.returncode == 0, rep_fp.read_text(encoding="utf-8")
+    fp_data = json.loads(rep_fp.read_text(encoding="utf-8"))
+    assert fp_data["fail_count"] == 0 and fp_data["warn_count"] == 0
+
+
+def test_ppt_zh_yaml_frontmatter_markdown_notes_and_h1_multislide(tmp_path: Path) -> None:
+    # 1. Marp/Slidev YAML frontmatter must be skipped without inflating slide_no or auditing YAML `title:`
+    marp_md = tmp_path / "marp_deck.md"
+    marp_md.write_text(
+        "---\n"
+        "marp: true\n"
+        "theme: default\n"
+        "paginate: true\n"
+        "size: 16:9\n"
+        "title: 温跃层机制汇报 (p = 0.002)\n"
+        "---\n\n"
+        "# 一、真实第一页标题\n"
+        "- 混合层加深机理分析\n",
+        encoding="utf-8",
+    )
+    rep_marp = tmp_path / "rep_marp.json"
+    rc_marp = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "ppt_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(marp_md),
+        "--output",
+        str(rep_marp),
+        "--strict",
+    )
+    assert rc_marp.returncode == 1
+    marp_data = json.loads(rep_marp.read_text(encoding="utf-8"))
+    assert marp_data["metrics"][0]["slides_audited"] == 1
+    assert len(marp_data["issues"]) == 1
+    assert marp_data["issues"][0]["rule"] == "banned_domain_calque"
+    assert marp_data["issues"][0]["line"] == 10
+    assert "Slide 1" in marp_data["issues"][0]["message"]
+
+    # 2. Bold/heading speaker notes (`**备注**：`, `## 演讲备注`), H1 multi-slide outlines without `---`,
+    #    `3.2` hierarchical title ordinals, and URL `%20` percent-encodings must produce 0 false positives
+    multi_h1_md = tmp_path / "multi_h1_notes.md"
+    multi_h1_md.write_text(
+        "# 3.2 第一页结论概览\n"
+        "- 正片包含 1、2、3、4、5、6 六个数字（[文档](https://example.com/v1.25%20spec.pdf)）\n\n"
+        "**备注**：补充详细占比 68.47%，含 7、8、9、10、11、12、13 七个备份参数及 p = 0.01, p = 0.02, p = 0.03。\n\n"
+        "# 3.3 第二页独立结论（无横线分隔）\n"
+        "- 正片包含 1、2、3、4、5 五个数字\n\n"
+        "## 演讲备注\n"
+        "此处详细记录 45.67% 与 1、2、3、4、5、6、7 七项备份数值。\n",
+        encoding="utf-8",
+    )
+    rep_mh1 = tmp_path / "rep_mh1.json"
+    rc_mh1 = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "ppt_zh",
+        "--preset",
+        "engineering-project-showcase",
+        "--target",
+        str(multi_h1_md),
+        "--output",
+        str(rep_mh1),
+        "--strict",
+    )
+    assert rc_mh1.returncode == 0, rep_mh1.read_text(encoding="utf-8")
+    mh1_data = json.loads(rep_mh1.read_text(encoding="utf-8"))
+    assert mh1_data["metrics"][0]["slides_audited"] == 2
+    assert mh1_data["fail_count"] == 0 and mh1_data["warn_count"] == 0
+
+
+def test_nested_long_parenthetical_compound_backticks_symlink_subscope_and_preset_none(tmp_path: Path) -> None:
+    # 1. Nested inner `(64 KiB)` must NOT blind outer `long_parenthetical`; compound units (`W m⁻²`, `m s⁻¹`),
+    #    wave dash `〜`, stat pairs `` `r = 0.64, p = 0.0005` ``, `` `Bootstrap p = 0.0005` ``, `` `p = 5e-4` ``,
+    #    and `` `下降 -74.6%` `` must all be unmasked, while hex git hashes `` `1de00c2` `` stay masked.
+    doc = tmp_path / "compound_bt.md"
+    doc.write_text(
+        "请求网关在三档并发下保持稳定（此处括号塞入超过三十六个汉字的冗长背景配置描述，包含套接字缓冲区尺寸（例如 64 KiB 默认值）、网卡队列绑核映射、预热轮次丢弃规则与连接池空闲回收阈值等本应移入实验设置专节的细节）。\n"
+        "通量距平 `-1.20 至 -2.40 W m⁻²`、风速 `-1.20 至 -2.40 m s⁻¹`、海温 `-0.80 〜 -1.90 K`。\n"
+        "Bootstrap 重抽样显示 `r = 0.64, p = 0.0005`、`Bootstrap p = 0.0005` 及 `p = 5e-4`，延迟 `下降 -74.6%`。\n",
+        encoding="utf-8",
+    )
+    rep_doc = tmp_path / "rep_compound_bt.json"
+    rc_doc = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--target",
+        str(doc),
+        "--output",
+        str(rep_doc),
+        "--strict",
+    )
+    assert rc_doc.returncode == 1
+    rules = [i["rule"] for i in json.loads(rep_doc.read_text(encoding="utf-8"))["issues"]]
+    assert rules.count("long_parenthetical") == 1
+    assert rules.count("ascending_negative_interval") == 3
+    assert rules.count("resampling_floor_pvalue") == 3
+    assert rules.count("double_negative_direction") == 1
+
+    # Hex commit hashes and config integers in backticks must NOT leak into numeric token counts or invariants
+    hash_clean = tmp_path / "hash_clean.md"
+    hash_clean.write_text(
+        "提交 `1de00c2`、`32a8f1c`、`9f86d08`、`a1b2c3d` 在 `n = 16`、`p = 0` 下保持派发耗时 4.2–4.6 ms。\n",
+        encoding="utf-8",
+    )
+    rep_hc = tmp_path / "rep_hc.json"
+    rc_hc = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--preset",
+        "none",
+        "--target",
+        str(hash_clean),
+        "--output",
+        str(rep_hc),
+        "--strict",
+    )
+    assert rc_hc.returncode == 0, rep_hc.read_text(encoding="utf-8")
+    hc_data = json.loads(rep_hc.read_text(encoding="utf-8"))
+    assert hc_data["preset"] == "none"
+    assert hc_data["fail_count"] == 0 and hc_data["warn_count"] == 0
+
+    # 2. Symlinked file inside a workspace subscope + subscope `subprofile: resume_brief` + parent-dir `--target`
+    parent = tmp_path / "monorepo"
+    ws = parent / "service_ws"
+    ext_store = tmp_path / "external_shared"
+    ext_store.mkdir(parents=True)
+    (ws / ".research-collab").mkdir(parents=True)
+    (ws / "services" / "gateway").mkdir(parents=True)
+    (ws / "resume").mkdir(parents=True)
+
+    ext_file = ext_store / "shared_gateway_review.md"
+    ext_file.write_text("组提交赋能桥消除了旧版万能网关开销。\n", encoding="utf-8")
+    (ws / "services" / "gateway" / "review.md").symlink_to(ext_file)
+    (ws / "resume" / "bullets.md").write_text("- 负责 **网关** 与 **存储** 改造。\n", encoding="utf-8")
+
+    (ws / ".research-collab" / "profile.yaml").write_text(
+        json.dumps(
+            {
+                "preset": "engineering-project-showcase",
+                "subscopes": {
+                    "gateway": {
+                        "path_prefix": "services/gateway",
+                        "protected_terms": ["组提交赋能桥"],
+                        "banned_calques_zh": {"万能网关": "隔离转发层"},
+                    },
+                    "resume_dir": {
+                        "path_prefix": "resume",
+                        "subprofile": "resume_brief",
+                    },
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    rep_parent = tmp_path / "rep_parent_dir.json"
+    rc_parent = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--scope",
+        "auto",
+        "--target",
+        str(parent),
+        "--output",
+        str(rep_parent),
+        "--strict",
+    )
+    assert rc_parent.returncode == 1
+    p_data = json.loads(rep_parent.read_text(encoding="utf-8"))
+    assert p_data["scope"] == "project"
+    assert {m["file"]: m["scope"] for m in p_data["metrics"]} == {
+        "service_ws/resume/bullets.md": "resume_dir",
+        "service_ws/services/gateway/review.md": "gateway",
+    }
+    assert {(i["file"], i["rule"], i["snippet"]) for i in p_data["issues"]} == {
+        ("service_ws/services/gateway/review.md", "banned_domain_calque", "万能网关"),
+        ("service_ws/resume/bullets.md", "resume_scattered_bold", "- 负责 **网关** 与 **存储** 改造。"),
+    }
