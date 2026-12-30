@@ -1,0 +1,37 @@
+{
+  "id": "EVAL-S02",
+  "title": "Subgrid Pseudo-Precision, Typographical Defects & Zero-Rent Dead Line -> Error-Matched Rounding + Causal Closure",
+  "misalignment_axis": "U2",
+  "carrier_profile": "manuscript_zh",
+  "preset": "stem-research-and-thesis",
+  "scope": "pack",
+  "before_text": "基于 1.0° 海洋再分析资料，高涡动动能带覆盖 1,347 × 268 km 区域，混合层温度异常介于 -1.20 至 -2.40 K（残差 -0.00 K；Bootstrap $p = 0.0005$，Jackknife $p = 0.002$；浮标子集 $N = 25$ 强降温事件占比相差 16.42%），且最大湍流耗散深度由 62 m 微变至 58 m（$p = 0.14$）。",
+  "diagnosis": [
+    "Reports single-kilometer precision ('1,347 × 268 km') from a 1.0-degree (~100 km) coarse ocean reanalysis grid, omits the first spatial dimension unit, and inserts an English thousands comma on a 4-digit Chinese quantity.",
+    "Contains descending negative interval ('-1.20 至 -2.40 K'), signed negative zero ('-0.00 K'), resampling discrete floor ('p = 0.0005'), stacked dual p-values, small-sample decimal percentage (N = 25 with '16.42%'), and '%' instead of percentage points.",
+    "Appends a non-significant zero-rent orphan metric ('62 m 微变至 58 m, p = 0.14') that contributes nothing to downstream mechanism."
+  ],
+  "expected_audit_rules": [
+    "chinese_four_digit_thousands_comma",
+    "incomplete_2d_unit",
+    "spurious_subgrid_precision",
+    "ascending_negative_interval",
+    "negative_zero",
+    "resampling_floor_pvalue",
+    "stacked_double_pvalue",
+    "percent_vs_percentage_point_confusion",
+    "small_sample_decimal_percentage",
+    "long_parenthetical",
+    "excessive_number_density",
+    "overlong_sentence"
+  ],
+  "after_text": "高涡动动能带沿锋区延伸约 1350 km × 270 km，伴随强风蒸发失热，上层海洋混合层温度下降 1.2–2.4 K（$p < 0.001$；浮标实测强降温事件占比高出 16 个百分点）。混合层加深显著增大上层热容量，使暖海温异常得以跨月维持至初春。",
+  "cold_eye_questions": [
+    {
+      "question_id": "Q2",
+      "prompt": "Does every reported digit match grid spacing, SE, and sample size N, and does removing any metric break a downstream physical inference?",
+      "defect_locus": "'1,347 × 268 km' on 1.0° grid, 'N = 25 ... 16.42%', and trailing '62 m 微变至 58 m (p = 0.14)'",
+      "remediation": "Round spatial extent to 1350 km × 270 km, report integer percentage points (16 pp) for N = 25, drop the zero-rent 62 m vs 58 m clause, and state the heat-capacity memory implication."
+    }
+  ]
+}

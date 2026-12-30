@@ -1,0 +1,17 @@
+{
+  "$schema": "https://cursor.com/schemas/cursor-plugin/plugin.json",
+  "name": "research-collab",
+  "displayName": "Research & Engineering Co-Creation Skill",
+  "version": "0.2.0",
+  "description": "Anti-ossification co-creation skill for academic manuscripts, master's/PhD theses, defense slide decks, and hardcore engineering architecture showcases with rhetorical exemplar RAG, multi-carrier hygiene gates, and cold-eye Q1-Q5 red-team protocols.",
+  "license": "MIT",
+  "keywords": [
+    "academic-writing",
+    "thesis",
+    "engineering-showcase",
+    "benchmarking",
+    "exemplar-rag",
+    "manuscript-audit",
+    "red-team"
+  ]
+}

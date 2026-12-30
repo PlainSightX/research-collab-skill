@@ -1,15 +1,26 @@
 from __future__ import annotations
 
 import json
+import struct
 import subprocess
 import sys
+import zipfile
+import zlib
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL_DIR = REPO_ROOT / "skills" / "research-collab"
 EXEMPLAR_SCRIPT = SKILL_DIR / "scripts" / "exemplar_rag.py"
 AUDIT_SCRIPT = SKILL_DIR / "scripts" / "manuscript_audit.py"
 PUBLIC_CHECK_SCRIPT = REPO_ROOT / "tools" / "check_public_tree.py"
+INSTALL_SCRIPT = REPO_ROOT / "tools" / "install_symlinks.sh"
+DEFAULT_EXTERNAL_PATTERNS = Path.home() / ".config" / "research-collab" / "private_patterns.txt"
+
+GOLDEN_EVAL_FILES = sorted((REPO_ROOT / "evals" / "golden_counterexamples").glob("EVAL-*.json"))
+POSITIVE_CONTROL_FILES = sorted((REPO_ROOT / "evals" / "positive_controls").glob("PC-*.json"))
+BLIND_REPLAY_FILE = REPO_ROOT / "evals" / "blind_replay" / "REPLAY-01.json"
 
 
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -21,7 +32,178 @@ def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_exemplar_ingest_and_rhetorical_query(tmp_path: Path) -> None:
+def make_minimal_png(width: int, height: int) -> bytes:
+    def _chunk(tag: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    raw_row = b"\x00" + (b"\x10\x40\x80" * min(width, 4))
+    idat = zlib.compress(raw_row)
+    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+
+
+def make_minimal_jpeg(width: int, height: int) -> bytes:
+    # Minimal valid SOI + APP0 + SOF0 header + EOI for dimension parsing
+    app0 = b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+    sof0_payload = struct.pack(">BHHB", 8, height, width, 1) + b"\x01\x11\x00"
+    sof0 = b"\xff\xc0" + struct.pack(">H", len(sof0_payload) + 2) + sof0_payload
+    return b"\xff\xd8" + app0 + sof0 + b"\xff\xd9"
+
+
+def build_test_pptx(
+    out_path: Path,
+    slides_spec: list[dict[str, object]],
+    *,
+    presentation_order: list[int] | None = None,
+) -> Path:
+    """Build a valid minimal OOXML `.pptx` zip archive using only Python stdlib."""
+    order = presentation_order or list(range(1, len(slides_spec) + 1))
+
+    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Default Extension="png" ContentType="image/png"/>'
+            '<Default Extension="jpg" ContentType="image/jpeg"/>'
+            '<Default Extension="svg" ContentType="image/svg+xml"/>'
+            "</Types>",
+        )
+
+        pres_rels_xml = [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">',
+        ]
+        sld_id_xml = []
+        for idx, slide_idx in enumerate(order, start=1):
+            rid = f"rId{idx}"
+            pres_rels_xml.append(
+                f'<Relationship Id="{rid}" '
+                'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" '
+                f'Target="slides/slide{slide_idx}.xml"/>'
+            )
+            sld_id_xml.append(f'<p:sldId id="{255 + idx}" r:id="{rid}"/>')
+        pres_rels_xml.append("</Relationships>")
+        zf.writestr("ppt/_rels/presentation.xml.rels", "".join(pres_rels_xml))
+
+        zf.writestr(
+            "ppt/presentation.xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            f"<p:sldIdLst>{''.join(sld_id_xml)}</p:sldIdLst>"
+            "</p:presentation>",
+        )
+
+        from xml.sax.saxutils import escape
+
+        for s_idx, spec in enumerate(slides_spec, start=1):
+            title = str(spec.get("title", ""))
+            body_items = list(spec.get("body", []))  # type: ignore[arg-type]
+            notes = str(spec.get("notes", ""))
+            alt_descr = str(spec.get("alt_descr", ""))
+            split_fonts = bool(spec.get("split_fonts", False))
+            pictures = list(spec.get("pictures", []))  # type: ignore[arg-type]
+
+            def _run_xml(txt: str) -> str:
+                rpr = (
+                    '<a:rPr><a:latin typeface="Arial"/><a:ea typeface="Microsoft YaHei"/></a:rPr>'
+                    if split_fonts
+                    else "<a:rPr/>"
+                )
+                return f"<a:r>{rpr}<a:t>{escape(txt)}</a:t></a:r>"
+
+            shapes_xml = [
+                "<p:sp>"
+                '<p:nvSpPr><p:cNvPr id="2" name="Title 1" '
+                f'descr="{escape(alt_descr)}"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>'
+                f"<p:spPr/><p:txBody><a:bodyPr/><a:p>{_run_xml(title)}</a:p></p:txBody>"
+                "</p:sp>",
+                # sldNum placeholder containing P09-like digits that MUST be ignored
+                "<p:sp>"
+                '<p:nvSpPr><p:cNvPr id="99" name="Slide Number"/><p:cNvSpPr/><p:nvPr><p:ph type="sldNum"/></p:nvPr></p:nvSpPr>'
+                "<p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>P09</a:t></a:r></a:p></p:txBody>"
+                "</p:sp>",
+            ]
+
+            for b_i, b_txt in enumerate(body_items, start=10):
+                shapes_xml.append(
+                    "<p:sp>"
+                    f'<p:nvSpPr><p:cNvPr id="{b_i}" name="Content {b_i}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+                    f"<p:spPr/><p:txBody><a:bodyPr/><a:p>{_run_xml(str(b_txt))}</a:p></p:txBody>"
+                    "</p:sp>"
+                )
+
+            s_rels = [
+                '<?xml version="1.0" encoding="UTF-8"?>',
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">',
+            ]
+
+            for p_i, pic in enumerate(pictures, start=1):
+                assert isinstance(pic, dict)
+                rid = f"rPic{p_i}"
+                fname = str(pic["filename"])
+                zf.writestr(f"ppt/media/{fname}", pic["bytes"])  # type: ignore[arg-type]
+                s_rels.append(
+                    f'<Relationship Id="{rid}" '
+                    'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+                    f'Target="../media/{fname}"/>'
+                )
+                crop_attrs = " ".join(f'{k}="{v}"' for k, v in dict(pic.get("src_rect", {})).items())  # type: ignore[arg-type]
+                src_rect_xml = f"<a:srcRect {crop_attrs}/>" if crop_attrs else ""
+                cx = int(pic["cx"])  # type: ignore[arg-type]
+                cy = int(pic["cy"])  # type: ignore[arg-type]
+                shapes_xml.append(
+                    "<p:pic>"
+                    f'<p:nvPicPr><p:cNvPr id="{50 + p_i}" name="Pic {p_i}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>'
+                    f'<p:blipFill><a:blip r:embed="{rid}"/>{src_rect_xml}</p:blipFill>'
+                    f'<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm></p:spPr>'
+                    "</p:pic>"
+                )
+
+            if notes:
+                s_rels.append(
+                    '<Relationship Id="rNotes1" '
+                    'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" '
+                    f'Target="../notesSlides/notesSlide{s_idx}.xml"/>'
+                )
+                zf.writestr(
+                    f"ppt/notesSlides/notesSlide{s_idx}.xml",
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                    "<p:cSld><p:spTree>"
+                    "<p:sp>"
+                    '<p:nvSpPr><p:cNvPr id="2" name="Notes Placeholder"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>'
+                    f"<p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>{escape(notes)}</a:t></a:r></a:p></p:txBody>"
+                    "</p:sp>"
+                    "<p:sp>"
+                    '<p:nvSpPr><p:cNvPr id="3" name="Slide Number"/><p:cNvSpPr/><p:nvPr><p:ph type="sldNum"/></p:nvPr></p:nvSpPr>'
+                    "<p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>P09</a:t></a:r></a:p></p:txBody>"
+                    "</p:sp>"
+                    "</p:spTree></p:cSld>"
+                    "</p:notes>",
+                )
+
+            s_rels.append("</Relationships>")
+            zf.writestr(f"ppt/slides/_rels/slide{s_idx}.xml.rels", "".join(s_rels))
+            zf.writestr(
+                f"ppt/slides/slide{s_idx}.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                f"<p:cSld><p:spTree>{''.join(shapes_xml)}</p:spTree></p:cSld>"
+                "</p:sld>",
+            )
+
+    return out_path
+
+
+def test_exemplar_ingest_8_moves_legacy_aliases_and_cjk_pruning(tmp_path: Path) -> None:
     ex_dir = tmp_path / "exemplars"
     out_dir = tmp_path / "rc_state"
     ex_dir.mkdir()
@@ -31,30 +213,74 @@ def test_exemplar_ingest_and_rhetorical_query(tmp_path: Path) -> None:
         "However, it remains unclear how upper-level waveguide anomalies interact with boundary-layer moisture convergence across synoptic scales.\n\n"
         "# Data and Methods\n\n"
         "We apply a 61-point zero-phase Lanczos filter without endpoint zero-padding and mask all below-terrain pressure levels prior to regression.\n\n"
+        "# Ablation Study\n\n"
+        "In our step-by-step ablation, speculative batch amortization yields 4.3x while host residual bitplane encoding adds a 1.77x marginal speedup.\n\n"
         "# Results\n\n"
-        "As shown in Fig. 2, regional precipitation variance increases by 42% (p < 0.01) while single-run latency drops from 420 ms to 180 ms.\n\n"
+        "Regional precipitation variance increases by 42% (p < 0.01) while steady-state tail latency drops from 420 ms to 180 ms.\n\n"
         "Fig. 2 (a) Spatial anomaly field across the target corridor; (b) vertical cross-section of vertical velocity and temperature anomalies.\n",
         encoding="utf-8",
     )
-    (ex_dir / "thesis_zh.md").write_text(
-        "# 引言\n\n"
-        "然而，目前尚不清楚中纬度准双周振荡与局地天气尺度扰动在同一雨季并存时的三维环流配置差异，本章围绕这一核心问题展开定量对比。\n\n"
-        "# 资料与方法\n\n"
-        "采用水汽通道与准双周振荡分量统一提取方案，在计算前逐日剔除地形以下无效格点，不作缺测插补。\n\n"
-        "# 讨论\n\n"
-        "需指出的是，窄扇区短样本子集未达显著水平，这一局限反映了样本功效不足而非主导物理机制改变。\n",
+    (ex_dir / "thesis_zh.tex").write_text(
+        "\\chapter{引言}\n\n"
+        "然而，目前尚不清楚中纬度准双周振荡与高空环流持续性在同一雨季并存时的水汽通道配置差异，本章围绕这一问题展开分析。\n\n"
+        "\\section{资料与方法}\n\n"
+        "- 基于高空环流持续性与水汽通道的统一掩膜准则，在计算前剔除地形以下无效格点。\n"
+        "- 采用准双周振荡带通滤波窗口提取低频分量，全程不作端点零填充插补。\n\n"
+        "\\section{讨论}\n\n"
+        "需指出的是，窄扇区短样本子集未达显著水平，这一局限反映了样本功效不足而非主导物理机制改变。\n\n"
+        "\\section{本章小结}\n\n"
+        "上述观测明确了冬季干动力定相触发作用；至于该耦合机制在海温增暖背景下如何响应，留待下一章数值敏感性试验检验。\n",
         encoding="utf-8",
     )
 
     res_ing = run_cli(str(EXEMPLAR_SCRIPT), "ingest", "--input-dir", str(ex_dir), "--output-dir", str(out_dir))
     assert res_ing.returncode == 0, res_ing.stderr
     assert (out_dir / "style_dna.md").is_file()
-    assert (out_dir / "terminology_ledger.json").is_file()
-    slices_file = out_dir / "exemplar_slices.jsonl"
-    assert slices_file.is_file()
+    ledger = json.loads((out_dir / "terminology_ledger.json").read_text(encoding="utf-8"))
+    pterms = set(ledger["protected_terms"])
 
-    q_out = out_dir / "query_method.json"
-    res_qry = run_cli(
+    # [BUG-7] Phrase-chunked N-gram distillation must extract real recurring terms and ZERO 7-char boundary garbage
+    assert "水汽通道" in pterms
+    assert "高空环流持续性" in pterms
+    assert "准双周振荡" in pterms
+    assert not any("基于高空" in t or "续性与" in t for t in pterms), pterms
+
+    slices_file = out_dir / "exemplar_slices.jsonl"
+    slices = [json.loads(l) for l in slices_file.read_text(encoding="utf-8").splitlines() if l.strip()]
+    observed_moves = {s["move"] for s in slices}
+    assert {
+        "intro_gap_framing",
+        "method_justification",
+        "ablation_decomposition",
+        "results_finding_lead",
+        "figure_callout_weave",
+        "limitation_hedging",
+        "thesis_chapter_bridge",
+    } <= observed_moves
+
+    # Canonical v0.2 move query
+    q_canon = out_dir / "query_method_canon.json"
+    rc_canon = run_cli(
+        str(EXEMPLAR_SCRIPT),
+        "query",
+        "--store",
+        str(slices_file),
+        "--move",
+        "method_justification",
+        "--limit",
+        "3",
+        "--output",
+        str(q_canon),
+    )
+    assert rc_canon.returncode == 0, rc_canon.stderr
+    payload_canon = json.loads(q_canon.read_text(encoding="utf-8"))
+    assert "STRICT STYLE-ONLY EXEMPLARS" in payload_canon["fact_isolation_notice"]
+    assert payload_canon["returned_count"] == 3
+    assert all(s["move"] == "method_justification" for s in payload_canon["slices"])
+
+    # Backward-compatible v0.1 alias query (`method_boundary` -> `method_justification`)
+    q_legacy = out_dir / "query_method_legacy.json"
+    rc_legacy = run_cli(
         str(EXEMPLAR_SCRIPT),
         "query",
         "--store",
@@ -64,38 +290,41 @@ def test_exemplar_ingest_and_rhetorical_query(tmp_path: Path) -> None:
         "--limit",
         "3",
         "--output",
-        str(q_out),
+        str(q_legacy),
     )
-    assert res_qry.returncode == 0, res_qry.stderr
-    payload = json.loads(q_out.read_text(encoding="utf-8"))
-    assert "STRICT STYLE-ONLY EXEMPLARS" in payload["fact_isolation_notice"]
-    assert payload["returned_count"] == 2
-    assert all(s["move"] == "method_boundary" for s in payload["slices"])
+    assert rc_legacy.returncode == 0, rc_legacy.stderr
+    payload_legacy = json.loads(q_legacy.read_text(encoding="utf-8"))
+    assert payload_legacy["resolved_move"] == "method_justification"
+    assert payload_legacy["returned_count"] == 3
 
 
-def test_metabolic_lessons_sha256_and_retirement(tmp_path: Path) -> None:
+def test_metabolic_lessons_sha256_override_and_promote_retire(tmp_path: Path) -> None:
     anchor = tmp_path / "draft.md"
     anchor.write_text("Initial verified draft paragraph.\n", encoding="utf-8")
     lessons = tmp_path / "lessons.jsonl"
 
-    r1 = run_cli(
-        str(EXEMPLAR_SCRIPT),
-        "lesson-add",
-        "--lessons",
-        str(lessons),
-        "--rule",
+    for rule_txt in (
         "Use direct inline labels on wide 1D dumbbell plots",
-        "--escape-hatch",
-        "Yield when subplot width < 80 mm",
-        "--anchor-file",
-        str(anchor),
-    )
-    assert r1.returncode == 0, r1.stderr
+        "Separate relative percentage from percentage points",
+    ):
+        r_add = run_cli(
+            str(EXEMPLAR_SCRIPT),
+            "lesson-add",
+            "--lessons",
+            str(lessons),
+            "--rule",
+            rule_txt,
+            "--escape-hatch",
+            "Yield when subplot width < 80 mm",
+            "--anchor-file",
+            str(anchor),
+        )
+        assert r_add.returncode == 0, r_add.stderr
 
     # Modify anchor file -> lesson-audit must mark needs_review
     anchor.write_text("Substantially rewritten draft paragraph.\n", encoding="utf-8")
     audit_out = tmp_path / "lesson_status.json"
-    r2 = run_cli(
+    r_aud = run_cli(
         str(EXEMPLAR_SCRIPT),
         "lesson-audit",
         "--lessons",
@@ -105,27 +334,44 @@ def test_metabolic_lessons_sha256_and_retirement(tmp_path: Path) -> None:
         "--output",
         str(audit_out),
     )
-    assert r2.returncode == 0, r2.stderr
+    assert r_aud.returncode == 0, r_aud.stderr
     status = json.loads(audit_out.read_text(encoding="utf-8"))
     assert "L-001" in status["needs_review_ids"]
 
-    # Two author overrides -> automatic retirement
+    # Path 1: Two author overrides -> automatic retirement
     run_cli(str(EXEMPLAR_SCRIPT), "lesson-retire", "--lessons", str(lessons), "--id", "L-001")
     run_cli(str(EXEMPLAR_SCRIPT), "lesson-retire", "--lessons", str(lessons), "--id", "L-001")
+
+    # Path 2: Promote-and-Retire (`--superseded-by`) retires immediately in one step
+    r_sup = run_cli(
+        str(EXEMPLAR_SCRIPT),
+        "lesson-retire",
+        "--lessons",
+        str(lessons),
+        "--id",
+        "L-002",
+        "--superseded-by",
+        "percent_vs_percentage_point_confusion",
+    )
+    assert r_sup.returncode == 0, r_sup.stderr
+
     rows = [json.loads(l) for l in lessons.read_text(encoding="utf-8").splitlines() if l.strip()]
     assert rows[0]["status"] == "retired"
+    assert rows[1]["status"] == "retired"
+    assert rows[1]["superseded_by"] == "percent_vs_percentage_point_confusion"
 
 
 def test_manuscript_audit_whitelist_invariants_and_citations(tmp_path: Path) -> None:
-    preset = SKILL_DIR / "presets" / "earth-physical-fields.yaml"
+    # Deliberately pass legacy preset path to verify Scheme A transparent alias routing!
+    legacy_preset_path = SKILL_DIR / "presets" / "earth-physical-fields.yaml"
 
-    # 1. Clean manuscript protecting legitimate domain compounds (`水汽通道`, `锁相`, `客观分析`)
     clean_md = tmp_path / "paper_clean.md"
     clean_md.write_text(
         "# 区域降水多尺度环流机制\n\n"
-        "基于客观分析资料（Smith et al., 2020），水汽通道与高空波列完成空间锁相，区域平均差值介于 −20 至 −15 pp（p < 0.001），研究域跨度为 480 km × 180 km。\n\n"
+        "基于再分析资料（Smith et al., 2020）并参考近期工程基准 [2]，水汽通道与高空波列完成空间锁相，区域平均差值介于 −20 至 −15 pp（p < 0.001），研究域跨度为 480 km × 180 km。\n\n"
         "## 参考文献\n\n"
-        "- Smith, J., A. Lee, and B. Chen, 2020: Waveguide phase locking. J. Atmos. Sci., 77, 100-118.\n",
+        "[1] Smith, J., A. Lee, and B. Chen, 2020: Waveguide phase locking. J. Atmos. Sci., 77, 100-118.\n"
+        "[2] Lin, H., 2023: High-throughput regional climate diagnostics. Geosci. Model Dev., 16, 401-415.\n",
         encoding="utf-8",
     )
     rep_clean = tmp_path / "rep_clean.json"
@@ -134,7 +380,7 @@ def test_manuscript_audit_whitelist_invariants_and_citations(tmp_path: Path) -> 
         "--profile",
         "manuscript_zh",
         "--preset",
-        str(preset),
+        str(legacy_preset_path),
         "--target",
         str(clean_md),
         "--output",
@@ -142,8 +388,10 @@ def test_manuscript_audit_whitelist_invariants_and_citations(tmp_path: Path) -> 
         "--strict",
     )
     assert rc_clean.returncode == 0, rep_clean.read_text(encoding="utf-8")
+    clean_data = json.loads(rep_clean.read_text(encoding="utf-8"))
+    assert clean_data["preset"] == "stem-research-and-thesis"
+    assert clean_data["fail_count"] == 0 and clean_data["warn_count"] == 0
 
-    # 2. Faulty manuscript triggering descending negative range, -0.00, floor p, banned calque, 2D unit, and missing ref
     bad_md = tmp_path / "paper_bad.md"
     bad_md.write_text(
         "# 测试章节\n\n"
@@ -158,7 +406,7 @@ def test_manuscript_audit_whitelist_invariants_and_citations(tmp_path: Path) -> 
         "--profile",
         "manuscript_zh",
         "--preset",
-        str(preset),
+        str(legacy_preset_path),
         "--target",
         str(bad_md),
         "--output",
@@ -174,37 +422,827 @@ def test_manuscript_audit_whitelist_invariants_and_citations(tmp_path: Path) -> 
     assert "incomplete_2d_unit" in triggered_rules
     assert "banned_domain_calque" in triggered_rules
     assert "citation_missing_in_references" in triggered_rules
+    assert "uncited_reference_entry" in triggered_rules
 
 
-def test_plot_py_ast_audit(tmp_path: Path) -> None:
-    preset = SKILL_DIR / "presets" / "earth-physical-fields.yaml"
-    bad_plot = tmp_path / "plot_fig1.py"
-    bad_plot.write_text(
-        "def draw(ax):\n"
-        "    ax.set_title('Box-mean anomaly (-10 to -15%)')\n"
-        "    ax.bar([1, 2], [3, 4], hatch='//')\n",
-        encoding="utf-8",
-    )
-    out = tmp_path / "plot_audit.json"
-    rc = run_cli(
+def test_fail_closed_preset_and_non_overlapping_banned_automaton(tmp_path: Path) -> None:
+    doc = tmp_path / "showcase.md"
+    doc.write_text("该组件闭环赋能了灰度发布网关。\n", encoding="utf-8")
+    out = tmp_path / "out.json"
+
+    # [BUG-6] Misspelled preset must fail closed (exit 1), never return silent 0 FAIL
+    rc_typo = run_cli(
         str(AUDIT_SCRIPT),
         "--profile",
-        "plot_py",
+        "showcase_zh",
         "--preset",
-        str(preset),
+        str(tmp_path / "nonexistent-preset.yaml"),
         "--target",
-        str(bad_plot),
+        str(doc),
         "--output",
         str(out),
         "--strict",
     )
+    assert rc_typo.returncode == 1
+    assert "not found" in rc_typo.stderr.lower()
+
+    # [BUG-6] '闭环赋能' must report exactly ONCE via longest-first automaton (no duplicate '赋能')
+    rc_pack = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--preset",
+        "cs-ai-systems",
+        "--target",
+        str(doc),
+        "--output",
+        str(out),
+        "--strict",
+    )
+    assert rc_pack.returncode == 1
+    rep = json.loads(out.read_text(encoding="utf-8"))
+    assert rep["preset"] == "engineering-project-showcase"
+    calque_hits = [i["snippet"] for i in rep["issues"] if i["rule"] == "banned_domain_calque"]
+    assert calque_hits == ["闭环赋能"]
+
+
+def test_four_level_scope_and_resume_brief_submode(tmp_path: Path) -> None:
+    ws = tmp_path / "workspace"
+    (ws / ".research-collab").mkdir(parents=True)
+    (ws / "services" / "gateway").mkdir(parents=True)
+
+    (ws / ".research-collab" / "profile.yaml").write_text(
+        json.dumps(
+            {
+                "preset": "engineering-project-showcase",
+                "subscopes": {
+                    "gateway": {
+                        "path_prefix": "services/gateway",
+                        "banned_calques_zh": {"万能网关": "隔离转发层"},
+                        "protected_terms": ["组提交赋能桥"],
+                    }
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    gw_doc = ws / "services" / "gateway" / "review.md"
+    gw_doc.write_text("组提交赋能桥淘汰了旧版万能网关，错误率为 -0.00%。\n", encoding="utf-8")
+
+    # 1. `--scope global`: catches `-0.00%` (`negative_zero`) ONLY; ignores domain/project wordlists
+    rep_global = tmp_path / "rep_global.json"
+    run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--scope",
+        "global",
+        "--preset",
+        "engineering-project-showcase",
+        "--target",
+        str(gw_doc),
+        "--output",
+        str(rep_global),
+    )
+    g_data = json.loads(rep_global.read_text(encoding="utf-8"))
+    assert {i["rule"] for i in g_data["issues"]} == {"negative_zero"}
+
+    # 2. `--scope auto`: matches longest-prefix `gateway` subscope (protects `组提交赋能桥` from `赋能`, flags `万能网关` + `-0.00%`)
+    rep_auto = tmp_path / "rep_auto.json"
+    run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "showcase_zh",
+        "--scope",
+        "auto",
+        "--target",
+        str(gw_doc),
+        "--output",
+        str(rep_auto),
+    )
+    a_data = json.loads(rep_auto.read_text(encoding="utf-8"))
+    assert a_data["scope"] == "gateway"
+    calques = [i["snippet"] for i in a_data["issues"] if i["rule"] == "banned_domain_calque"]
+    assert calques == ["万能网关"]
+
+    # 3. `resume_brief` mode: allows leading bold anchor, flags scattered mid-sentence bold and >6 numbers
+    resume_doc = tmp_path / "resume.md"
+    resume_doc.write_text(
+        "- **流量隔离验证器**：在 1–16 req/s 并发下将派发中位延迟由 16.2 ms 降至 4.4 ms。\n"
+        "- 负责 **连接池** 与 **超时熔断** 改造，指标含 1、2、3、4、5、6、7 共七项参数。\n",
+        encoding="utf-8",
+    )
+    rep_res = tmp_path / "rep_resume.json"
+    rc_res = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "resume_brief",
+        "--preset",
+        "engineering-project-showcase",
+        "--target",
+        str(resume_doc),
+        "--output",
+        str(rep_res),
+        "--strict",
+    )
+    assert rc_res.returncode == 1
+    res_issues = json.loads(rep_res.read_text(encoding="utf-8"))["issues"]
+    assert {(i["line"], i["rule"]) for i in res_issues} == {
+        (2, "resume_scattered_bold"),
+        (2, "excessive_number_density"),
+    }
+
+
+def test_manuscript_en_tex_braces_and_bib_closure(tmp_path: Path) -> None:
+    (tmp_path / "refs.bib").write_text(
+        "@article{smith2020,\n  author={Smith, J.},\n  year={2020}\n}\n"
+        "@article{unused2019,\n  author={Unused, U.},\n  year={2019}\n}\n",
+        encoding="utf-8",
+    )
+    tex_bad = tmp_path / "paper.tex"
+    tex_bad.write_text(
+        "% Comment with -0.00 and unbalanced { must be ignored\n"
+        "\\section{Results\n"
+        "Fig. 2 shows an anomaly of -1.0 to -2.5 K \\citep{smith2020, missing2024}.\n"
+        "\\bibliography{refs}\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "tex_rep.json"
+    rc = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_en_tex",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(tex_bad),
+        "--output",
+        str(out),
+        "--strict",
+    )
+    assert rc == rc  # check structured output
     assert rc.returncode == 1
     rules = {i["rule"] for i in json.loads(out.read_text(encoding="utf-8"))["issues"]}
-    assert "banned_plot_workshop_label" in rules
-    assert "ascending_negative_interval" in rules
-    assert "discouraged_bar_hatch" in rules
+    assert rules == {
+        "unbalanced_latex_braces",
+        "carrier_or_script_as_subject",
+        "ascending_negative_interval",
+        "citation_missing_in_references",
+        "uncited_reference_entry",
+    }
 
 
-def test_public_tree_hygiene() -> None:
-    rc = run_cli(str(PUBLIC_CHECK_SCRIPT))
+def test_plot_py_two_pass_ast_audit(tmp_path: Path) -> None:
+    bad_plot = tmp_path / "plot_bad.py"
+    bad_plot.write_text(
+        "LABELS = {'a': 'Box-mean'}\n"
+        "class PanelPlotter:\n"
+        "    def __init__(self):\n"
+        "        self.cbar_title = 'Sub-box flux'\n"
+        "    def draw(self, ax, cbar):\n"
+        "        ax.set_title(LABELS.get('a'))\n"
+        "        cbar.set_label(self.cbar_title)\n"
+        "        for lo, hi in [(1.2, 2.4)]:\n"
+        "            msg = f'Range {-lo:.1f} to {-hi:.1f}'\n"
+        "            ax.set_xlabel(msg)\n"
+        "        ax.bar([1, 2], [3, 4], hatch='//')\n"
+        "        ax.grid(True)\n",
+        encoding="utf-8",
+    )
+    out_bad = tmp_path / "plot_bad.json"
+    rc_bad = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "plot_py",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(bad_plot),
+        "--output",
+        str(out_bad),
+        "--strict",
+    )
+    assert rc_bad.returncode == 1
+    bad_issues = json.loads(out_bad.read_text(encoding="utf-8"))["issues"]
+    assert {i["rule"] for i in bad_issues} == {
+        "banned_plot_workshop_label",
+        "ascending_negative_interval",
+        "discouraged_bar_hatch",
+        "grid_missing_explicit_axis",
+    }
+    # Confirm BOTH `LABELS.get('a')` and `cbar.set_label(self.cbar_title)` were caught
+    workshop_lines = {i["line"] for i in bad_issues if i["rule"] == "banned_plot_workshop_label"}
+    assert {6, 7} <= workshop_lines
+
+    # Clean multi-iteration loop (`(-hi, -lo)` per iteration) must NOT suffer cross-iteration Cartesian false positive
+    clean_plot = tmp_path / "plot_clean.py"
+    clean_plot.write_text(
+        "RANGES = [(0.5, 1.5), (2.0, 3.0)]\n"
+        "def draw(ax, cbar):\n"
+        "    for lo, hi in RANGES:\n"
+        "        ax.set_title(f'Anomaly ({-hi:.1f} to {-lo:.1f} W m$^{{-2}}$)')\n"
+        "    cbar.set_label('$\\theta_{e}$ (K)')\n"
+        "    ax.grid(axis='y', alpha=0.25)\n",
+        encoding="utf-8",
+    )
+    out_clean = tmp_path / "plot_clean.json"
+    rc_clean = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "plot_py",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(clean_plot),
+        "--output",
+        str(out_clean),
+        "--strict",
+    )
+    assert rc_clean.returncode == 0, out_clean.read_text(encoding="utf-8")
+    rep_clean = json.loads(out_clean.read_text(encoding="utf-8"))
+    assert rep_clean["fail_count"] == 0 and rep_clean["warn_count"] == 0
+
+
+def test_ppt_zh_ooxml_archive_and_bitmap_srcrect(tmp_path: Path) -> None:
+    # 1. Clean deck: 200x100 PNG cropped 25% left + 25% right (`srcRect l=25000, r=25000` -> 1:1 aspect)
+    # rendered into a 1:1 square box (`cx=3000000, cy=3000000`) + vector `.svg` + sldNum `P09` placeholder
+    clean_pptx = build_test_pptx(
+        tmp_path / "clean_deck.pptx",
+        [
+            {
+                "title": "一、系统隔离边界 -- 影子流量双容器回放消除默认值隐式回归",
+                "body": ["三档稳态并发下派发中位耗时下降约 62%（p < 0.001）"],
+                "notes": "这里展示单机双容器隔离边界；跨机房异步复制延迟不在本轮验证范围内。",
+                "split_fonts": True,
+                "pictures": [
+                    {
+                        "filename": "cropped_map.png",
+                        "bytes": make_minimal_png(200, 100),
+                        "src_rect": {"l": 25000, "r": 25000},
+                        "cx": 3000000,
+                        "cy": 3000000,
+                    },
+                    {
+                        "filename": "schematic.svg",
+                        "bytes": b'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100"/>',
+                        "cx": 3000000,
+                        "cy": 3000000,
+                    },
+                ],
+            }
+        ],
+    )
+    rep_clean = tmp_path / "ppt_clean.json"
+    rc_clean = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "ppt_zh",
+        "--preset",
+        "engineering-project-showcase",
+        "--check-split-fonts",
+        "--target",
+        str(clean_pptx),
+        "--output",
+        str(rep_clean),
+        "--strict",
+    )
+    assert rc_clean.returncode == 0, rep_clean.read_text(encoding="utf-8")
+    clean_payload = json.loads(rep_clean.read_text(encoding="utf-8"))
+    assert clean_payload["fail_count"] == 0 and clean_payload["warn_count"] == 0
+
+    # 2. Faulty deck: reordered presentation (`slide2` played as Slide 1), stretched JPEG (>0.2%),
+    # raw `\n` and backtick in `<a:t>`, >2 visible p-values, alt-text workshop leak, and unsplit fonts
+    bad_pptx = build_test_pptx(
+        tmp_path / "bad_deck.pptx",
+        [
+            {
+                "title": "备用页",
+                "body": ["正常单行说明"],
+            },
+            {
+                "title": "二、实验结果（p < 0.01）",
+                "body": [
+                    "含有裸换行\n与 `backtick` 且占比 68.42%（p < 0.01）",
+                    "次级支线对比同样显著（p = 0.03）",
+                ],
+                "alt_descr": "stage2_canary_v3 chart",
+                "pictures": [
+                    {
+                        "filename": "stretched.jpg",
+                        "bytes": make_minimal_jpeg(200, 100),
+                        "cx": 3000000,
+                        "cy": 3000000,
+                    }
+                ],
+            },
+        ],
+        presentation_order=[2, 1],
+    )
+    rep_bad = tmp_path / "ppt_bad.json"
+    rc_bad = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "ppt_zh",
+        "--preset",
+        "engineering-project-showcase",
+        "--check-split-fonts",
+        "--target",
+        str(bad_pptx),
+        "--output",
+        str(rep_bad),
+        "--strict",
+    )
+    assert rc_bad.returncode == 1
+    bad_issues = json.loads(rep_bad.read_text(encoding="utf-8"))["issues"]
+    # Because `slide2.xml` is 1st in `presentation.xml`, all defects must be attributed to presentation slide 1!
+    assert all(i["line"] == 1 for i in bad_issues)
+    assert {i["rule"] for i in bad_issues} == {
+        "workshop_jargon_leak",
+        "slide_raw_newline_or_backtick",
+        "slide_unsplit_cjk_latin_run",
+        "slide_title_embedded_pvalue",
+        "slide_percentage_overprecision",
+        "slide_excessive_pvalues",
+        "slide_bitmap_aspect_ratio_distortion",
+    }
+
+
+@pytest.mark.parametrize("eval_file", GOLDEN_EVAL_FILES, ids=lambda p: p.stem)
+def test_evals_golden_counterexamples_and_pptx_packaging(eval_file: Path, tmp_path: Path) -> None:
+    case = json.loads(eval_file.read_text(encoding="utf-8"))
+    profile = case["carrier_profile"]
+    preset = case["preset"]
+    scope = case["scope"]
+
+    before_doc = tmp_path / f"{case['id']}_before.md"
+    after_doc = tmp_path / f"{case['id']}_after.md"
+    before_doc.write_text(case["before_text"], encoding="utf-8")
+    after_doc.write_text(case["after_text"], encoding="utf-8")
+
+    rep_before = tmp_path / f"{case['id']}_rep_before.json"
+    rc_before = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        profile,
+        "--preset",
+        preset,
+        "--scope",
+        scope,
+        "--target",
+        str(before_doc),
+        "--output",
+        str(rep_before),
+        "--strict",
+    )
+    assert rc_before.returncode == 1
+    before_payload = json.loads(rep_before.read_text(encoding="utf-8"))
+    got_rules = {i["rule"] for i in before_payload["issues"]}
+    assert got_rules == set(case["expected_audit_rules"])
+
+    rep_after = tmp_path / f"{case['id']}_rep_after.json"
+    rc_after = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        profile,
+        "--preset",
+        preset,
+        "--scope",
+        scope,
+        "--target",
+        str(after_doc),
+        "--output",
+        str(rep_after),
+        "--strict",
+    )
+    assert rc_after.returncode == 0, rep_after.read_text(encoding="utf-8")
+    after_payload = json.loads(rep_after.read_text(encoding="utf-8"))
+    assert after_payload["fail_count"] == 0 and after_payload["warn_count"] == 0
+
+    # If the golden fixture defines structured OOXML slide fields (`EVAL-S05`), test real `.pptx` archives too!
+    if "before_slide" in case and "after_slide" in case:
+        before_pptx = build_test_pptx(tmp_path / f"{case['id']}_before.pptx", [case["before_slide"]])
+        after_pptx = build_test_pptx(tmp_path / f"{case['id']}_after.pptx", [case["after_slide"]])
+
+        rep_bp = tmp_path / f"{case['id']}_pptx_before.json"
+        rep_ap = tmp_path / f"{case['id']}_pptx_after.json"
+        rc_bp = run_cli(
+            str(AUDIT_SCRIPT),
+            "--profile",
+            "ppt_zh",
+            "--preset",
+            preset,
+            "--scope",
+            scope,
+            "--target",
+            str(before_pptx),
+            "--output",
+            str(rep_bp),
+            "--strict",
+        )
+        assert rc_bp.returncode == 1
+        assert {i["rule"] for i in json.loads(rep_bp.read_text(encoding="utf-8"))["issues"]} == set(
+            case["expected_audit_rules"]
+        )
+
+        rc_ap = run_cli(
+            str(AUDIT_SCRIPT),
+            "--profile",
+            "ppt_zh",
+            "--preset",
+            preset,
+            "--scope",
+            scope,
+            "--target",
+            str(after_pptx),
+            "--output",
+            str(rep_ap),
+            "--strict",
+        )
+        assert rc_ap.returncode == 0, rep_ap.read_text(encoding="utf-8")
+        ap_data = json.loads(rep_ap.read_text(encoding="utf-8"))
+        assert ap_data["fail_count"] == 0 and ap_data["warn_count"] == 0
+
+    # Verify companion carrier checks (`EVAL-S01` plot_py, `EVAL-S05` manuscript_zh)
+    for idx, comp in enumerate(case.get("companion_checks", [])):
+        ext = ".py" if comp["carrier_profile"] == "plot_py" else ".md"
+        cb_doc = tmp_path / f"{case['id']}_comp{idx}_before{ext}"
+        ca_doc = tmp_path / f"{case['id']}_comp{idx}_after{ext}"
+        cb_doc.write_text(comp["before_text"], encoding="utf-8")
+        ca_doc.write_text(comp["after_text"], encoding="utf-8")
+
+        cb_rep = tmp_path / f"{case['id']}_comp{idx}_before.json"
+        ca_rep = tmp_path / f"{case['id']}_comp{idx}_after.json"
+        rc_cb = run_cli(
+            str(AUDIT_SCRIPT),
+            "--profile",
+            comp["carrier_profile"],
+            "--preset",
+            comp["preset"],
+            "--scope",
+            comp["scope"],
+            "--target",
+            str(cb_doc),
+            "--output",
+            str(cb_rep),
+            "--strict",
+        )
+        assert rc_cb.returncode == 1
+        assert {i["rule"] for i in json.loads(cb_rep.read_text(encoding="utf-8"))["issues"]} == set(
+            comp["expected_audit_rules"]
+        )
+
+        rc_ca = run_cli(
+            str(AUDIT_SCRIPT),
+            "--profile",
+            comp["carrier_profile"],
+            "--preset",
+            comp["preset"],
+            "--scope",
+            comp["scope"],
+            "--target",
+            str(ca_doc),
+            "--output",
+            str(ca_rep),
+            "--strict",
+        )
+        assert rc_ca.returncode == 0, ca_rep.read_text(encoding="utf-8")
+        ca_data = json.loads(ca_rep.read_text(encoding="utf-8"))
+        assert ca_data["fail_count"] == 0 and ca_data["warn_count"] == 0
+
+
+@pytest.mark.parametrize("pc_file", POSITIVE_CONTROL_FILES, ids=lambda p: p.stem)
+def test_evals_positive_controls_zero_false_positives(pc_file: Path, tmp_path: Path) -> None:
+    pc = json.loads(pc_file.read_text(encoding="utf-8"))
+    doc = tmp_path / f"{pc['id']}.md"
+    doc.write_text(pc["text"], encoding="utf-8")
+    rep = tmp_path / f"{pc['id']}_rep.json"
+
+    rc = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        pc["carrier_profile"],
+        "--preset",
+        pc["preset"],
+        "--scope",
+        pc["scope"],
+        "--target",
+        str(doc),
+        "--output",
+        str(rep),
+        "--strict",
+    )
+    assert rc.returncode == 0, rep.read_text(encoding="utf-8")
+    payload = json.loads(rep.read_text(encoding="utf-8"))
+    assert payload["fail_count"] == 0 and payload["warn_count"] == 0, payload["issues"]
+
+
+def test_stage4_end_to_end_blind_replay_pipeline(tmp_path: Path) -> None:
+    assert len(GOLDEN_EVAL_FILES) == 10
+    assert len(POSITIVE_CONTROL_FILES) == 8
+    replay = json.loads(BLIND_REPLAY_FILE.read_text(encoding="utf-8"))
+
+    # 1. Before pass on multi-paragraph unpolished summary
+    before_md = tmp_path / "replay_before.md"
+    before_md.write_text(replay["before_text"], encoding="utf-8")
+    rep_b = tmp_path / "replay_before.json"
+    rc_b = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        replay["carrier_profile"],
+        "--preset",
+        replay["preset"],
+        "--scope",
+        replay["scope"],
+        "--target",
+        str(before_md),
+        "--output",
+        str(rep_b),
+        "--strict",
+    )
+    assert rc_b.returncode == 1
+    b_rules = {i["rule"] for i in json.loads(rep_b.read_text(encoding="utf-8"))["issues"]}
+    assert b_rules == set(replay["expected_before_rules"])
+    assert {q["question_id"] for q in replay["cold_eye_audit"]} == {"Q1", "Q2", "Q3", "Q4", "Q5"}
+
+    # 2. After pass + Handover Narrative Bridge Appendix A/B/C verification (`0 FAIL, 0 WARN`)
+    bridge = replay["handover_bridge"]
+    full_deliverable = (
+        replay["after_text"]
+        + "\n\n## Appendix A 退化区间与适用边界\n\n"
+        + "\n".join(f"- {x}" for x in bridge["appendix_a_soft_spots"])
+        + "\n\n## Appendix B 冻结门禁未采用账本\n\n"
+        + "\n".join(f"- {x}" for x in bridge["appendix_b_frozen_gate_rejections"])
+        + "\n"
+    )
+    after_md = tmp_path / "replay_after.md"
+    after_md.write_text(full_deliverable, encoding="utf-8")
+    rep_a = tmp_path / "replay_after.json"
+    rc_a = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        replay["carrier_profile"],
+        "--preset",
+        replay["preset"],
+        "--scope",
+        replay["scope"],
+        "--target",
+        str(after_md),
+        "--output",
+        str(rep_a),
+        "--strict",
+    )
+    assert rc_a.returncode == 0, rep_a.read_text(encoding="utf-8")
+    a_payload = json.loads(rep_a.read_text(encoding="utf-8"))
+    assert a_payload["fail_count"] == 0 and a_payload["warn_count"] == 0
+
+
+def test_manifest_and_plugin_version_parity_and_architecture_caps(tmp_path: Path) -> None:
+    manifest = json.loads((SKILL_DIR / "manifest.yaml").read_text(encoding="utf-8"))
+    root_plugin = json.loads((REPO_ROOT / "plugin.json").read_text(encoding="utf-8"))
+    claude_plugin = json.loads((REPO_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    cursor_plugin = json.loads((REPO_ROOT / ".cursor-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+
+    expected_ver = "0.2.0"
+    assert manifest["version"] == expected_ver
+    assert root_plugin["version"] == expected_ver
+    assert claude_plugin["version"] == expected_ver
+    assert cursor_plugin["version"] == expected_ver
+    assert f'version = "{expected_ver}"' in pyproject_txt
+    assert root_plugin["$schema"] == "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+
+    # Anti-ossification size caps: SKILL.md < 220 lines, each references/*.md < 10 KB, presets == 2 clean packs
+    skill_lines = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    assert len(skill_lines) < 220, f"SKILL.md has {len(skill_lines)} lines (cap: 220)"
+    for ref_file in (SKILL_DIR / "references").glob("*.md"):
+        assert ref_file.stat().st_size < 10240, f"{ref_file.name} exceeds 10 KB"
+
+    preset_files = sorted(p.name for p in (SKILL_DIR / "presets").glob("*.yaml"))
+    assert preset_files == ["engineering-project-showcase.yaml", "stem-research-and-thesis.yaml"]
+
+    # Non-destructive symlink installer test across all 4 agent harnesses
+    fake_home = tmp_path / "fake_home"
+    rc_inst = subprocess.run(
+        ["bash", str(INSTALL_SCRIPT), "--target-home", str(fake_home), "--all"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rc_inst.returncode == 0, rc_inst.stderr
+    for rel_dir in (
+        ".gemini/config/skills/research-collab",
+        ".claude/skills/research-collab",
+        ".agents/skills/research-collab",
+        ".cursor/skills/research-collab",
+    ):
+        lnk = fake_home / rel_dir
+        assert lnk.is_symlink() and lnk.resolve() == SKILL_DIR.resolve()
+
+
+def test_boundary_values_empty_inputs_and_error_paths(tmp_path: Path) -> None:
+    # 1. Empty prose file, empty plot_py file, and empty directory must return 0 FAIL, 0 WARN cleanly
+    empty_md = tmp_path / "empty.md"
+    empty_md.write_text("", encoding="utf-8")
+    rep_em = tmp_path / "rep_empty_md.json"
+    rc_em = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(empty_md),
+        "--output",
+        str(rep_em),
+        "--strict",
+    )
+    assert rc_em.returncode == 0
+    assert json.loads(rep_em.read_text(encoding="utf-8"))["fail_count"] == 0
+
+    empty_py = tmp_path / "empty.py"
+    empty_py.write_text("", encoding="utf-8")
+    rep_ep = tmp_path / "rep_empty_py.json"
+    rc_ep = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "plot_py",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(empty_py),
+        "--output",
+        str(rep_ep),
+        "--strict",
+    )
+    assert rc_ep.returncode == 0
+
+    # 2. Boundary values:
+    #    - N = 99 with decimal % -> FAIL `small_sample_decimal_percentage`; N = 100 with decimal % -> PASS
+    #    - Inline backtick `xargs -0` and multi-line HTML comment containing `-0.00` + wide numeric table -> PASS
+    #    - `## 方法` section allowing structured bullets & `## 图注` allowing `图 1：` -> PASS
+    boundary_clean = tmp_path / "boundary_clean.md"
+    boundary_clean.write_text(
+        "<!--\nMulti-line comment with -0.00 and Stage 2 that must be ignored\n-->\n"
+        "# 结果\n\n"
+        "在大样本组（N = 100）中阳性率为 42.5%，命令行参数如 `xargs -0` 不影响统计量（Δ = -0.0001）。\n\n"
+        "| 并发档位 | 基线延迟 (ms) | 组提交延迟 (ms) | 边际收益 | 备注码 | 状态标记 |\n"
+        "|---|---|---|---|---|---|\n"
+        "| 16 req/s | 16.2 | 4.4 | 3.68 | A01 | PASS |\n\n"
+        "## 方法\n\n"
+        "- **掩膜定义**：统一剔除陆地格点。\n\n"
+        "## 图注\n\n"
+        "图 1：研究区域地形与站点分布。\n",
+        encoding="utf-8",
+    )
+    rep_bc = tmp_path / "rep_bc.json"
+    rc_bc = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(boundary_clean),
+        "--output",
+        str(rep_bc),
+        "--strict",
+    )
+    assert rc_bc.returncode == 0, rep_bc.read_text(encoding="utf-8")
+    bc_data = json.loads(rep_bc.read_text(encoding="utf-8"))
+    assert bc_data["fail_count"] == 0 and bc_data["warn_count"] == 0
+
+    boundary_n99 = tmp_path / "boundary_n99.md"
+    boundary_n99.write_text("在子集（N = 99）中事件发生率为 42.5%。\n", encoding="utf-8")
+    rep_n99 = tmp_path / "rep_n99.json"
+    rc_n99 = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--preset",
+        "stem-research-and-thesis",
+        "--target",
+        str(boundary_n99),
+        "--output",
+        str(rep_n99),
+        "--strict",
+    )
+    assert rc_n99.returncode == 1
+    assert {i["rule"] for i in json.loads(rep_n99.read_text(encoding="utf-8"))["issues"]} == {
+        "small_sample_decimal_percentage"
+    }
+
+    # 3. Bitmap aspect-ratio distortion exact 0.2% threshold:
+    #    - 0.15% stretch (cx=1001500, cy=1000000 on 100x100 PNG) -> PASS
+    #    - 0.25% stretch (cx=1002500, cy=1000000 on 100x100 PNG) -> FAIL
+    pptx_015 = build_test_pptx(
+        tmp_path / "b015.pptx",
+        [
+            {
+                "title": "结论标题正常",
+                "pictures": [{"filename": "p.png", "bytes": make_minimal_png(100, 100), "cx": 1001500, "cy": 1000000}],
+            }
+        ],
+    )
+    rep_015 = tmp_path / "rep_015.json"
+    assert (
+        run_cli(
+            str(AUDIT_SCRIPT),
+            "--profile",
+            "ppt_zh",
+            "--preset",
+            "stem-research-and-thesis",
+            "--target",
+            str(pptx_015),
+            "--output",
+            str(rep_015),
+            "--strict",
+        ).returncode
+        == 0
+    )
+
+    pptx_025 = build_test_pptx(
+        tmp_path / "b025.pptx",
+        [
+            {
+                "title": "结论标题正常",
+                "pictures": [{"filename": "p.png", "bytes": make_minimal_png(100, 100), "cx": 1002500, "cy": 1000000}],
+            }
+        ],
+    )
+    rep_025 = tmp_path / "rep_025.json"
+    assert (
+        run_cli(
+            str(AUDIT_SCRIPT),
+            "--profile",
+            "ppt_zh",
+            "--preset",
+            "stem-research-and-thesis",
+            "--target",
+            str(pptx_025),
+            "--output",
+            str(rep_025),
+            "--strict",
+        ).returncode
+        == 1
+    )
+
+    # 4. Error paths: syntax-broken `.py`, corrupt `.pptx`, and missing `--target`
+    broken_py = tmp_path / "broken.py"
+    broken_py.write_text("def broken(:\n    pass\n", encoding="utf-8")
+    rep_bpy = tmp_path / "rep_bpy.json"
+    rc_bpy = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "plot_py",
+        "--target",
+        str(broken_py),
+        "--output",
+        str(rep_bpy),
+        "--strict",
+    )
+    assert rc_bpy.returncode == 1
+    assert json.loads(rep_bpy.read_text(encoding="utf-8"))["issues"][0]["rule"] == "python_syntax_error"
+
+    corrupt_pptx = tmp_path / "corrupt.pptx"
+    corrupt_pptx.write_bytes(b"not-a-zip-archive")
+    rep_cppt = tmp_path / "rep_cppt.json"
+    rc_cppt = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "ppt_zh",
+        "--target",
+        str(corrupt_pptx),
+        "--output",
+        str(rep_cppt),
+        "--strict",
+    )
+    assert rc_cppt.returncode == 1
+    assert json.loads(rep_cppt.read_text(encoding="utf-8"))["issues"][0]["rule"] == "invalid_pptx_archive"
+
+    rc_missing = run_cli(
+        str(AUDIT_SCRIPT),
+        "--profile",
+        "manuscript_zh",
+        "--target",
+        str(tmp_path / "does_not_exist.md"),
+        "--output",
+        str(tmp_path / "missing.json"),
+    )
+    assert rc_missing.returncode == 1
+
+
+def test_public_tree_hygiene_and_external_root(tmp_path: Path) -> None:
+    args = [str(PUBLIC_CHECK_SCRIPT)]
+    if DEFAULT_EXTERNAL_PATTERNS.is_file():
+        args.append("--require-external")
+    rc = run_cli(*args)
     assert rc.returncode == 0, rc.stderr
+
+    # Verify scanning an external temporary directory outside REPO_ROOT does not raise ValueError
+    ext_dir = tmp_path / "release_export"
+    ext_dir.mkdir()
+    (ext_dir / "clean.md").write_text("Clean textbook benchmark note.\n", encoding="utf-8")
+    rc_ext = run_cli(str(PUBLIC_CHECK_SCRIPT), "--root", str(ext_dir))
+    assert rc_ext.returncode == 0, rc_ext.stderr

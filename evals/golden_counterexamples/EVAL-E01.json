@@ -1,0 +1,27 @@
+{
+  "id": "EVAL-E01",
+  "title": "Internal Script Laundry List, Missing Strong Baseline Map & Loopback Overclaim -> Zero-Cost Baseline + 10s Trust Boundary",
+  "misalignment_axis": "U1",
+  "carrier_profile": "showcase_zh",
+  "preset": "engineering-project-showcase",
+  "scope": "pack",
+  "before_text": "在 `stage2_canary_v3` 中，我们编写了 `diff_ast.py`、`replay_rpc.py` 等 12 个脚本，配置 `MAX_RETRY=16`，并用本机 `127.0.0.1` 单线程 TCP 回环模拟了跨机房双活复制，闭环赋能了微服务契约升级，以抓手级架构降低了心智负担。",
+  "diagnosis": [
+    "Dumps internal canary codenames ('stage2_canary_v3'), script counts, and retry flags instead of stating the system invariant.",
+    "Omits the zero-cost strong baseline map (what standard static Protobuf/OpenAPI schema checks already catch vs. what semantic gap remains).",
+    "Uses corporate buzzwords ('闭环赋能', '抓手', '心智负担') to disguise single-host loopback replay as cross-datacenter active-active replication."
+  ],
+  "expected_audit_rules": [
+    "workshop_jargon_leak",
+    "banned_domain_calque"
+  ],
+  "after_text": "静态 Protobuf/OpenAPI 契约校验（零运行成本强基线）能拦截字段删除与类型断裂，但无法捕获默认值隐式变更引发的线上语义回归。本验证器将**候选补丁生成**与**双版本影子流量判定**在容器层物理隔离：录制流量同时回放至旧版与候选容器，由独立判定进程核对状态码、幂等写集与响应摘要；当前仅覆盖单机容器隔离回放，跨机房异步复制延迟不在验证范围内。",
+  "cold_eye_questions": [
+    {
+      "question_id": "Q1",
+      "prompt": "After stripping internal iteration tags and buzzwords, how much does a zero-cost strong baseline solve, and can an interviewer see the core isolation boundary and scope limit in 10 seconds?",
+      "defect_locus": "'stage2_canary_v3... 127.0.0.1 单线程 TCP 回环模拟了跨机房双活复制，闭环赋能...'",
+      "remediation": "Open with static schema validation's exact boundary, state the container-isolated shadow-traffic invariant, and explicitly bound out cross-datacenter replication latency."
+    }
+  ]
+}

@@ -1,44 +1,56 @@
-# Anti-Ossification Memory: Style DNA, Rhetorical Exemplar RAG & Metabolic Lessons
+# Anti-Ossification Memory: Style DNA, 8-Move Exemplar RAG & Metabolic Lessons
 
-Static skills ossify when procedural workflows, domain prose taste, and historical bug scars are mixed together in one prompt. Keep the three memory layers physically separated inside the target project's `.research-collab/` directory.
+Skills ossify when procedural workflows, domain prose taste, and single-project scar tissue accumulate inside one static prompt. Keep all three memory layers physically separated inside the target workspace's `.research-collab/` directory.
 
 ---
 
-## Layer 1: Distilled Style DNA & Terminology Ledger (`.research-collab/style_dna.md`)
+## Layer 1: Distilled Style DNA & Pruned Terminology Ledger (`style_dna.md`)
 
-Instead of hand-maintaining brittle word blacklists for every new field:
-1. Place `3–8` exemplar papers (advisor publications or target-journal benchmark articles in `.md`, `.tex`, `.txt`, or `.pdf`) into `.research-collab/exemplars/`.
+Instead of hand-coding brittle word blacklists for each project:
+1. Drop `3–8` benchmark papers, thesis chapters, or flagship engineering write-ups (`.md`, `.tex`, `.txt`, or `.pdf`) into `.research-collab/exemplars/`.
 2. Run `exemplar_rag.py ingest --input-dir .research-collab/exemplars --output-dir .research-collab`.
-3. The script compiles:
-   - **`style_dna.md` (`< 3 KB`)**: Quantitative sentence-length quantiles, paragraph length, numeric reporting density per 1,000 words/chars, section-heading grammar, and figure-reference placement patterns observed in the exemplars.
-   - **`terminology_ledger.json`**: High-frequency domain technical compounds automatically extracted as candidate **protected terms** for longest-first whitelist masking (preventing false-positive flagging of legitimate disciplinary terms).
+3. The tool produces:
+   - **`style_dna.md` (`< 3 KB`)**: Measured sentence-length medians/means/maxima, numeric density per 1,000 Hanzi/words, and rhetorical move coverage—providing an objective empirical anchor alongside external metrology standards.
+   - **`terminology_ledger.json`**: Recurring domain compounds extracted via **phrase-chunked N-gram distillation with substring dominance pruning** (segmenting Chinese prose on punctuation and functional grammar boundaries first so incomplete 7-character cuts never pollute the whitelist). Feed `--terminology .research-collab/terminology_ledger.json` into `manuscript_audit.py` for longest-first whitelist protection.
 
 ---
 
-## Layer 2: Rhetorical Exemplar RAG (`.research-collab/exemplar_slices.jsonl`)
+## Layer 2: 8-Move Cross-Front Rhetorical Exemplar RAG (`exemplar_slices.jsonl`)
 
-### Why Rhetorical-Move Indexing Beats Keyword BM25
-- Keyword BM25 fails in cross-lingual workflows (e.g., reading English journal exemplars while writing a Chinese master's/PhD thesis) and retrieves **topically identical** paragraphs that tempt the model into borrowing exemplar numbers or citations.
-- `exemplar_rag.py` tags each exemplar paragraph by **Rhetorical Move (`move`)**:
-  - `intro_gap_framing`: Establishing prior knowledge boundaries and the exact research question.
-  - `method_boundary`: Stating dataset masks, assumptions, filters, or experimental controls cleanly once.
-  - `result_comparison`: Reporting primary observable contrasts, spatial/ablation patterns, and figure callouts.
-  - `null_result_caveat`: Framing non-significant findings, dataset discrepancies, or scope limitations honestly.
-  - `caption_multipanel`: Concise, self-contained multi-panel figure captions.
-  - `discussion_synthesis`: Connecting findings back to literature without overclaiming or spoiling future work.
-  - `rebuttal_response`: Polite, evidence-anchored point-by-point reviewer responses (using `[AUTHOR_INPUT_NEEDED]` whenever new experiments or author policy choices are required).
+### Why Rhetorical-Move Indexing Beats Topic Keyword BM25
+Topic BM25 fails across cross-lingual workflows (e.g., reading English journal or systems exemplars while drafting a Chinese thesis or technical showcase) and retrieves topically identical paragraphs that tempt models into copying exemplar numbers or citations.
 
-### Mandatory Fact-Isolation Rule
-Every `exemplar_rag.py query` output embeds a strict `fact_isolation_notice`. Imitate **only** sentence cadence, hedging calibration, and transition structure—**never** copy numbers, entity names, or citations from exemplar slices.
+`exemplar_rag.py` indexes slices across **8 cross-front rhetorical moves** (while transparently accepting legacy `v0.1` move aliases in `query`):
+
+1. `intro_gap_framing`: Establishing the strong-baseline boundary and the exact scientific or systems gap.
+2. `method_justification`: Sealing masks, filter windows, hardware concurrency, and frozen quality gates once.
+3. `results_finding_lead`: Leading paragraphs with primary observable contrasts or steady-state benchmark intervals.
+4. `figure_callout_weave`: Self-contained multi-panel captions and parenthetical figure/table evidence weaving.
+5. `ablation_decomposition`: Operator/budget source-term decoupling in science and Amdahl step-by-step marginal decomposition in systems engineering.
+6. `mechanistic_synthesis`: Connecting first-order conservation or protocol mechanisms to secondary evolution and literature without overclaiming.
+7. `limitation_hedging`: Disclosing statistical power boundaries, cross-dataset discrepancies, degradation regimes, and point-by-point reviewer rebuttals.
+8. `thesis_chapter_bridge`: Closing a chapter and raising open forward questions for the next chapter with **zero spoilers** of unpublished conclusions.
+
+### Mandatory Fact-Isolation Header
+Every `exemplar_rag.py query` payload embeds `fact_isolation_notice`: imitate **only** sentence cadence, hedging calibration, and transition structure—**never** copy numbers, entity names, or citations from retrieved exemplar slices.
 
 ---
 
-## Layer 3: Metabolic Episodic Lessons (`.research-collab/lessons.jsonl`)
+## Layer 3: Metabolic Episodic Lessons & "Promote-and-Retire" (`lessons.jsonl`)
 
-When a genuine collaboration failure or author preference emerges during work, record a structured lesson via `exemplar_rag.py lesson-add` rather than bloating `SKILL.md`:
+Record workspace-discovered heuristics via `exemplar_rag.py lesson-add` rather than bloating `SKILL.md`:
 
-- **`scope`**: `paper-local` (this manuscript only), `domain` (reusable within this discipline), or `global-candidate` (passes cross-disciplinary counterfactual check).
+- **`scope`**: `paper-local` (current project only), `domain` (candidate for Pack A / Pack B), or `global-candidate` (must pass a cross-disciplinary counterfactual check proving zero false positives across unrelated fields).
 - **`stage`**: `prototype` or `draft_rebuttal` (never fire prose lessons during `explore`).
-- **`escape_hatch`**: Explicit condition under which the heuristic yields (e.g., *"yields when subplot width < 80 mm"*).
-- **`source_sha256`**: Hash of the anchored file when recorded. Running `exemplar_rag.py lesson-audit` automatically marks lessons `needs_review` when the anchored file changes substantially, preventing stale historical interpretations from acting as unquestioned authority.
-- **`override_count` (Metabolic Retirement)**: If the human author explicitly overrides a heuristic `>= 2` times, run `lesson-retire` (or narrow its `escape_hatch`) so the rule set shrinks as well as grows.
+- **`escape_hatch`**: Explicit condition under which the heuristic yields (e.g., *"allow compact borderless legend when subplot width < 80 mm"*).
+- **`source_sha256`**: Hash of the anchored file at creation time; `exemplar_rag.py lesson-audit` marks drifted lessons `needs_review` automatically.
+- **Two Metabolic Retirement Paths (`lesson-retire`)**:
+  1. **Author Override Retirement**: If the human author overrides a heuristic `>= 2` times, retire it or narrow its `escape_hatch` so rules shrink when unhelpful.
+  2. **Promote-and-Retire (`--superseded-by <rule_id>`)**: Whenever an episodic lesson is codified into a deterministic `manuscript_audit.py` check or workspace `profile.yaml` contract, immediately run:
+     ```bash
+     python3 <skill_dir>/scripts/exemplar_rag.py lesson-retire \
+       --lessons .research-collab/lessons.jsonl \
+       --id L-001 \
+       --superseded-by <rule_id>
+     ```
+     Retiring promoted lessons prevents duplicate context bloat and prompt ossification.

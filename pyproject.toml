@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "research-collab-skill"
-version = "0.1.0a1"
-description = "Anti-ossification academic paper & thesis co-creation agent skill with rhetorical exemplar RAG and invariant hygiene gates."
+version = "0.2.0"
+description = "Anti-ossification academic paper, thesis, defense deck, and hardcore engineering showcase co-creation agent skill with 8-move rhetorical exemplar RAG, 4-scope x 6-carrier deterministic hygiene gates, and cold-eye Q1-Q5 red-team protocols."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"

@@ -1,0 +1,9 @@
+{
+  "id": "PC-08",
+  "title": "Normal Mid-Sentence Verb '追问' Must Not Trigger stage_direction_colon_label",
+  "guards_against_rule": "stage_direction_colon_label",
+  "carrier_profile": "manuscript_zh",
+  "preset": "stem-research-and-thesis",
+  "scope": "pack",
+  "text": "这一跨季节热异常重现现象促使后续观测进一步追问上层海洋混合层深度变化在初春海气反馈中的定量贡献。"
+}

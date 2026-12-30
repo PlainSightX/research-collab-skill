@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""Cross-disciplinary mathematical, typographical, citation 1:1, and plot-AST audit engine.
+"""Cross-disciplinary mathematical, typographical, citation 1:1, plot-AST, and OOXML PPTX audit engine.
 
-Zero-dependency universal hygiene gate for `research-collab`:
-  - Longest-first protected-term whitelist masker (prevents false positives on domain compounds).
-  - Universal mathematical & typographical invariants:
-      * Ascending negative intervals (`-20 to -15`, never `-15 to -20`)
-      * Negative zero elimination (`-0.00`, `-0%`)
-      * Resampling discrete floor p-values (`p = 0.0005` -> `p < 0.001`)
-      * Stacked double-p-value defensive parentheticals
-      * Synonymous modifier reduplication (`约...左右`, `未滤波原始*`, `无缺测完整年`)
-      * Incomplete 2D physical unit dimensions (`400 x 200 km` -> `400 km x 200 km`)
-  - Prose rhythm & formatting cleanliness (`manuscript_zh`): sentence length, long parentheticals,
-    bullet/bold clutter in body prose, and bidirectional `1:1` in-text citation vs. Reference closure.
-  - Pure-AST Matplotlib figure script visible-label hygiene (`plot_py`).
+Zero-dependency universal hygiene gate for `research-collab` v0.2:
+  - 4-level `--scope` (`auto`, `global`, `pack`, `project`, or workspace `<subscope>`):
+      * `global` : 100% universal mathematical, typographical, and carrier physical invariants (`FAIL`).
+      * `pack`   : Adds domain pack (`stem-research-and-thesis` / `engineering-project-showcase`)
+                   unified longest-first `protected ∪ banned` automaton, carrier structural contracts,
+                   and prose rhythm / number-density / subject diagnostics.
+      * `project`: Merges workspace `.research-collab/profile.yaml` and path-matched `subscopes`.
+  - 6+1 carrier `--profile` modes (`manuscript_zh`, `si_zh`, `manuscript_en_tex`,
+    `showcase_zh`, `resume_brief`, `plot_py`, `ppt_zh`):
+      * Line-preserving Markdown/LaTeX pre-filtering
+      * Bidirectional `1:1` citation closure (`&` dual-author, Chinese author-year, `[1]` numbered,
+        and LaTeX `\\cite*` vs `.bib`/`\\bibitem`)
+      * Two-pass pure-AST static symbol & dynamic `f-string` inspection (`plot_py`)
+      * Pure-stdlib OOXML `.pptx` inspection (`zipfile` + `xml.etree.ElementTree` + `struct` bitmap
+        dimensions with `<a:srcRect>` crop calibration) (`ppt_zh`)
 """
 
 from __future__ import annotations
@@ -20,66 +23,586 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import posixpath
 import re
+import struct
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
-VALID_PROFILES = ("manuscript_zh", "si_zh", "manuscript_en_tex", "plot_py")
+SKILL_ROOT = Path(__file__).resolve().parent.parent
+PRESETS_DIR = SKILL_ROOT / "presets"
+
+VALID_PROFILES = (
+    "manuscript_zh",
+    "si_zh",
+    "manuscript_en_tex",
+    "showcase_zh",
+    "resume_brief",
+    "plot_py",
+    "ppt_zh",
+)
+
+CANONICAL_PRESETS: dict[str, Path] = {
+    "stem-research-and-thesis": PRESETS_DIR / "stem-research-and-thesis.yaml",
+    "engineering-project-showcase": PRESETS_DIR / "engineering-project-showcase.yaml",
+}
+
+PRESET_ALIASES: dict[str, str] = {
+    "earth-physical-fields": "stem-research-and-thesis",
+    "general-stem": "stem-research-and-thesis",
+    "cs-ai-systems": "engineering-project-showcase",
+}
+
 SKIP_LEDGER_NAMES = frozenset(
     {"STATE.md", "LOG.md", "NOTE.md", "RULES.md", "TOOLS.md", "AGENTS.md", "GEMINI.md", "README.md", "SKILL.md"}
 )
-SKIP_DIRS = frozenset({".git", ".venv", "__pycache__", ".pytest_cache", "archive", "tests", ".research-collab"})
+SKIP_DIRS = frozenset({".git", ".venv", "__pycache__", ".pytest_cache", "archive", "tests", "evals", ".research-collab"})
 PROT_TOKEN = "〖PROT〗"
+CODE_TOKEN = "〖CODE〗"
+BOOK_TOKEN = "〖BOOK〗"
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-# Negative interval pattern: e.g. `-15 to -20`, `−15.2 至 −20.5`, `-10 ~ -18`
+
+# [INVARIANT] Negative interval: e.g. `-15 to -20`, `−1.20 至 −2.40`, `-10 ~ -18`
 _NEG_RANGE_RE = re.compile(
     r"(?<![\dA-Za-z])([−-]\d+(?:\.\d+)?)\s*(?:to|至|到|~|～|–|—)\s*([−-]\d+(?:\.\d+)?)(?![\d])",
     flags=re.IGNORECASE,
 )
-_NEG_ZERO_RE = re.compile(r"(?<![\dA-Za-z])[−-]0(?:\.0+)?%?(?![\d])")
-_FLOOR_P_RE = re.compile(r"\b[pP]\s*[=≤]\s*0\.00(?:0[1-9]|[12]5)\b")
-_DOUBLE_P_PAREN_RE = re.compile(r"[（(][^（）()\n]{0,90}\b[pP]\s*[=<≤][^（）()\n]{1,45}\b[pP]\s*[=<≤][^（）()\n]*[）)]")
+
+# [BUG-1 FIX] Exact negative-zero boundary regex: never backtracks onto negative decimals in (-1, 0) like -0.64 or -0.05
+_NEG_ZERO_RE = re.compile(
+    r"(?<![A-Za-z0-9._])[−-]\s*0\.0+(?![\d.])|(?<![A-Za-z0-9._])[−-]0(?=%|\\%|°|℃|(?:[,\s;；。！？!）)\]]|$))"
+)
+
+# [BUG-4 FIX] Case-aware resampling discrete floor p-value regex paired with analytic-test context check
+_FLOOR_P_RE = re.compile(r"(?<![A-Za-z0-9_])([pP])\$?\s*[=≤]\s*0\.00(?:0[1-9]|[12]5)\b")
+_ANALYTIC_EXACT_CONTEXT_RE = re.compile(
+    r"(?:Fisher|binomial|hypergeometric|chi-square|exact\s+test|analytic|精确检验|精确二项|二项检验|超几何|解析精确|解析检验)",
+    flags=re.IGNORECASE,
+)
+_RESAMPLING_CONTEXT_RE = re.compile(
+    r"(?:Bootstrap|Monte\s+Carlo|permutation|Jackknife|IAAFT|重抽样|置换检验|自助法|随机模拟)",
+    flags=re.IGNORECASE,
+)
+
+# Stacked defensive dual p-values inside a single parenthetical
+_DOUBLE_P_PAREN_RE = re.compile(
+    r"[（(][^（）()\n]{0,160}(?<![A-Za-z0-9_])[pP]\$?\s*[=<≤][^（）()\n]{1,80}(?<![A-Za-z0-9_])[pP]\$?\s*[=<≤][^（）()\n]*[）)]"
+)
+
+# Universal Chinese synonymous modifier reduplications (domain-specific meteorology phrases removed in v0.2)
 _REDUP_ZH_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"约\s*\d+(?:\.\d+)?[^，。；,\n]{0,8}左右"), "Redundant approximation ('约...左右'); keep one."),
     (re.compile(r"逾\s*\d+(?:\.\d+)?[^，。；,\n]{0,8}以上"), "Redundant bound ('逾...以上'); keep one."),
     (re.compile(r"不足\s*\d+(?:\.\d+)?[^，。；,\n]{0,8}以下"), "Redundant bound ('不足...以下'); keep one."),
-    (re.compile(r"未(?:经(?:时间|带通)?)?滤波的?原始"), "Redundant modifier ('未滤波' + '原始'); keep one."),
-    (re.compile(r"无缺测的?完整年"), "Redundant modifier ('无缺测' + '完整年'); keep one."),
 )
+
+# [BUG-3 FIX] Pure linear spatial length units only (`km|mm|cm|m`) with derived-unit/exponent negative lookahead
 _INCOMPLETE_2D_UNIT_RE = re.compile(
-    r"\b(\d+(?:\.\d+)?)\s*[×x]\s*(\d+(?:\.\d+)?)\s*(km|mm|cm|m|hPa|GHz|GB|GiB|MB|ms)\b"
+    r"(?<![A-Za-z0-9_])(\d[\d,]*(?:\.\d+)?)\s*[×x]\s*(\d[\d,]*(?:\.\d+)?)\s*(km|mm|cm|m)"
+    r"(?![A-Za-z0-9_⁻⁺¹²³⁴⁵⁶⁷⁸⁹⁰^/·⋅]|\$\^|\s+[A-Za-zµμ]+\s*(?:[⁻⁺¹²³⁴⁵⁶⁷⁸⁹⁰^]|\$\^))"
 )
 
+# Directional double negation (`下降 -74%`) and redundant plus after upward verb (`上升 +15%`)
+_DOUBLE_NEG_DIR_RE = re.compile(
+    r"(?:(?:下降|降低|减少|缩减|缩短|回落|衰减|下滑)(?:了|约|近|逾)?\s*[−-]\s*\d+(?:\.\d+)?%?)"
+    r"|(?:\b(?:decreas(?:e|ed|es|ing)|drop(?:ped|s|ping)?|reduc(?:e|ed|es|ing)|fell|fall(?:s|ing)?)\s+(?:by\s+)?[−-]\s*\d+(?:\.\d+)?%?)",
+    flags=re.IGNORECASE,
+)
+_REDUNDANT_PLUS_DIR_RE = re.compile(r"(?:上升|升高|增加|增长|提高|提升|扩大)(?:了|约)?\s*\+\s*\d+(?:\.\d+)?%?")
+
+# Chinese 4-digit quantity with English thousands comma (`1,350 km`, `1,347 × 268 km`)
+_ZH_FOUR_DIGIT_COMMA_RE = re.compile(
+    r"(?<!\d)[1-9],\d{3}(?!\d)(?:\s*[×x]\s*\d[\d,]*(?:\.\d+)?)?\s*(?:km|m|cm|mm|hPa|K|℃|°C|W|J|Pa|s|ms|Hz|GHz|GB|GiB|MB|MiB|TB)\b"
+)
+
+# `%` vs `pp` confusion patterns
+_PROP_DIFF_PCT_RE = re.compile(
+    r"(?:占比|份额|比例|准确率|命中率|召回率|通过率|覆盖率|错误率)(?:相差|差值(?:为|达)?|之差(?:为|达)?)\s*(\d+(?:\.\d+)?)\s*%"
+)
+_PAIR_PCT_ARROW_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%\s*(?:→|->|至|到|降至|升至)\s*(\d+(?:\.\d+)?)\s*%")
+_PAIR_PCT_FROM_TO_RE = re.compile(r"(?:由|从)\s*(\d+(?:\.\d+)?)\s*%\s*(?:降至|升至|变为|到|至)\s*(\d+(?:\.\d+)?)\s*%")
+_CHANGE_PCT_RE = re.compile(
+    r"(?:下降|降低|减少|提升|提高|增加|上升|相差|高出|低出|改善)(?:仅|了|约|达)?\s*(\d+(?:\.\d+)?)\s*%"
+)
+
+# Small-sample decimal percentage (SAMPL: N < 100 with decimal %)
+_SMALL_N_RE = re.compile(r"(?<![A-Za-z0-9_])[nN]\$?\s*=\s*(\d{1,2})(?!\d)")
+_DECIMAL_PCT_RE = re.compile(r"\b\d+\.\d+\s*%")
+
+# Placeholders
+_PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|XXX)\b")
+
+# Workshop jargon leaks in prose
+_WORKSHOP_TAG_RE = re.compile(
+    r"(?:\bStage\s*\d+(?:_[A-Za-z0-9_]+)?\b|\bcanary_v\d+\b|\bSub-box\b|\bBox-mean\b|\bzero-imput\.)",
+    flags=re.IGNORECASE,
+)
+_BACKTICK_SNAKE_VAR_RE = re.compile(r"`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`")
+
+# Epistemic / exclusivity overclaims (`pseudo_certainty_overclaim`)
+_OVERCLAIM_RE = re.compile(
+    r"(?:彻底确证|确证了|唯一根源|无懈可击|全球首创|填补(?:了)?(?:领域|行业|国内|国际)?空白|"
+    r"史无前例|完美解决|100%\s*泛化|颠覆性|完全由[^，。；;\n]{1,18}直接支配)"
+)
+
+# Post-hoc rounding to pass a frozen quality gate
+_POST_HOC_ROUNDING_RE = re.compile(r"四舍五入(?:后)?(?:达|达到|满足|通过|过线|达标)")
+
+# Cross-chapter unpublished conclusion spoiler
+_CROSS_CHAPTER_SPOILER_RE = re.compile(
+    r"(?:(?:直接)?(?:证明|表明|证实|揭示|发现|得出)(?:了)?第[二三四五六七八九十\d]+章[^。！？!\n]{2,40}\d)"
+    r"|(?:第[二三四五六七八九十\d]+章(?:进一步)?(?:证明|证实|表明|得出)[^。！？!\n]{2,40}\d)"
+)
+
+# Formal Chinese manuscript structural violations
+_BRACKET_BANNER_RE = re.compile(r"【[^】\n]{2,32}】")
+_STAGE_COLON_LABEL_RE = re.compile(
+    r"(?:^|(?<=[。！？!?\n]))\s*(?:进一步追问|值得追问|不禁追问|核心问题|关键问题|关键发现|核心发现|核心结论|一句话总结|物理机制|深层机制|深层原因|直观理解)[：:]"
+)
+
+# Inline slide reference leaks (`P01..P49`), automatically exempting standard quantiles `P5/P10/P20/P25/P50/P75/P80/P90/P95/P99`
+_EXEMPT_QUANTILES = frozenset({"P5", "P10", "P20", "P25", "P50", "P75", "P80", "P90", "P95", "P99"})
+_SLIDE_REF_RE = re.compile(
+    r"(?:\bP0[1-9]\b|(?:看|见|对应|第)\s*(P[0-4]?\d)\b|\b(P[0-4]?\d)\s*(?:页|幻灯片|张幻灯片))"
+)
+
+# Carrier / statistic / script as sentence-initial grammatical subject
+_CARRIER_SUBJECT_ZH_RE = re.compile(
+    r"(?:^|(?<=[。！？!?；;，,\n]))\s*(?:[-*+]|\d+\.)?\s*(?:\*\*)?\s*"
+    r"(?:"
+    r"(?:(?:图|表|Fig\.?|Figure|Table)\s*S?\d+[a-zA-Z]?(?:\s*(?:和|与|及|、)\s*[^，。：:\n*]{1,35})?)"
+    r"|(?:回归方差比|相关系数|显著性检验|统计量|方差分析)"
+    r"|(?:`?[A-Za-z0-9_.-]+\.(?:py|sh|js|ts|go|rs|cpp|c)`?(?:\s*脚本)?)"
+    r")\s*(?:\*\*)?\s*(?:进一步|清晰|明确|充分)?(?:表明|显示|证实|揭示|说明|展示|证明)"
+)
+_CARRIER_SUBJECT_EN_RE = re.compile(
+    r"(?:^|(?<=[.!?]\s))\s*(?:Fig\.?|Figure|Table|Script)\s*(?:S?\d+[a-zA-Z]?|~?\\ref\{[^}]+\})\s+"
+    r"(?:further\s+|clearly\s+)?(?:shows?|demonstrates?|illustrates?|reveals?|lists?|indicates?|confirms?|proves?)\b"
+)
+
+# Coarse grid / pseudo-precision checks
+_COARSE_GRID_DEG_RE = re.compile(r"\b(?:0\.(?:25|5|50)|[1-9](?:\.\d+)?)\s*°")
+_SUBGRID_KM_RE = re.compile(r"\b\d[\d,]*[1-9]\s*(?:[×x]\s*\d[\d,]*[1-9]\s*)?km\b|\b\d+\.\d+\s*km\b")
+_OVERPRECISE_BENCH_RE = re.compile(r"[+-−]?\d+\.\d{3,}\s*%|\b\d+\.\d{4,}\s*ms\b")
+
+# Unary `Nx` / `N×` multiplier in Chinese prose
+_UNARY_NX_RE = re.compile(r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)\s*[x×](?!\s*\d)")
+_BASELINE_ANCHOR_RE = re.compile(r"(?:基线|baseline|相对|较|对比|相比|vs\.?)", flags=re.IGNORECASE)
+
+# PPTX stage courtesy clichés & target venue / APC leaks
+_PPT_COURTESY_RE = re.compile(
+    r"(?:尊敬的各位(?:老师|评委|专家)|恳请(?:各位)?(?:老师|评委|专家)?批评指正|欢迎批评指正|感谢(?:各位)?聆听|谢谢大家|\bThank\s+You\b)",
+    flags=re.IGNORECASE,
+)
+_PPT_VENUE_APC_RE = re.compile(
+    r"(?:\bAPC\s*[$¥€£]\s*[\d,]+|版面费|(?:冲刺|投稿|拟投|改投|目标期刊)\s*(?:Nature|Science|Cell|PNAS|GRL|WRR|[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){0,3}))"
+)
+_PPT_PVAL_RE = re.compile(r"(?<![A-Za-z0-9_])[pP]\$?\s*[=<≤]\s*0\.\d+")
+_PPT_TWO_DEC_PCT_RE = re.compile(r"\b\d+\.\d{2,}\s*%")
+
+# [BUG-2 FIX] Fixed leading space typo `" set_label"` -> `"set_label"` and expanded Matplotlib visible text APIs
 _VISIBLE_PLOT_FUNCS = frozenset(
-    {"set_title", "set_xlabel", "set_ylabel", "suptitle", "text", "annotate", "figtext", " set_label"}
+    {
+        "set_title",
+        "set_xlabel",
+        "set_ylabel",
+        "set_zlabel",
+        "suptitle",
+        "supxlabel",
+        "supylabel",
+        "text",
+        "annotate",
+        "figtext",
+        "set_label",
+        "set_ticklabels",
+        "set_xticklabels",
+        "set_yticklabels",
+    }
+)
+
+# [BUG-5 FIX] Non-author capitalized words that precede `(YYYY)` in scientific/engineering text
+_NON_AUTHOR_HEADWORDS = frozenset(
+    {
+        "bootstrap",
+        "jackknife",
+        "sub-box",
+        "box-mean",
+        "table",
+        "figure",
+        "fig",
+        "section",
+        "chapter",
+        "eq",
+        "equation",
+        "appendix",
+        "algorithm",
+        "theorem",
+        "lemma",
+        "stage",
+        "step",
+        "phase",
+        "model",
+        "dataset",
+        "experiment",
+        "version",
+        "seed",
+        "batch",
+        "epoch",
+        "port",
+        "python",
+        "cuda",
+        "linux",
+        "ubuntu",
+        "windows",
+        "docker",
+        "openapi",
+        "protobuf",
+        "iso",
+        "ieee",
+        "rfc",
+    }
+)
+_METHOD_EPONYMS = frozenset(
+    {
+        "fisher",
+        "wilcoxon",
+        "student",
+        "pearson",
+        "spearman",
+        "kendall",
+        "kolmogorov",
+        "lanczos",
+        "butterworth",
+        "monte",
+        "markov",
+        "gaussian",
+        "poisson",
+        "fourier",
+    }
+)
+_NON_AUTHOR_ZH_SUFFIXES = (
+    "检验",
+    "分析",
+    "资料",
+    "数据",
+    "时段",
+    "事件",
+    "过程",
+    "结果",
+    "模式",
+    "模型",
+    "方案",
+    "系统",
+    "工程",
+    "基准",
+    "报告",
+    "均值",
+    "异常",
+    "暴雨",
+    "热浪",
+    "洪水",
+    "台风",
+    "夏季",
+    "冬季",
+)
+
+_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$")
+_INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
+_PURE_METRIC_SPAN_RE = re.compile(
+    r"^[+-−]?\d[\d,.]*(?:\s*(?:–|—|-|~|to|×|x)\s*[+-−]?\d[\d,.]*)*"
+    r"(?:\s*(?:%|pp|K|°C|℃|km|m|cm|mm|s|ms|us|µs|GiB|GB|MB|MiB|KB|K|M|x|×|req/s|ms/tok|tok/s))?$",
+    flags=re.IGNORECASE,
 )
 
 
-def load_structured_config(path: Path | None) -> dict[str, object]:
-    if path is None or not path.is_file():
-        return {}
+class CompiledTermAutomaton:
+    """Unified longest-first `protected ∪ banned` lexer with startup whitelist coverage self-check ([BUG-6] fix)."""
+
+    def __init__(self, protected_terms: list[str], banned_calques: dict[str, str]) -> None:
+        clean_prot = sorted({t.strip() for t in protected_terms if t and t.strip()}, key=len, reverse=True)
+        clean_banned = {
+            k.strip(): str(v).strip()
+            for k, v in banned_calques.items()
+            if k and k.strip()
+        }
+
+        # Startup self-check: if a term is explicitly listed in protected_terms, protected wins
+        # over an equal-length banned entry; longer protected compounds always mask shorter banned substrings.
+        for pterm in clean_prot:
+            if pterm in clean_banned:
+                del clean_banned[pterm]
+
+        self.protected_terms = clean_prot
+        self.banned_calques = clean_banned
+        self._prot_re = (
+            re.compile("|".join(re.escape(t) for t in clean_prot))
+            if clean_prot
+            else None
+        )
+        sorted_banned_keys = sorted(clean_banned.keys(), key=lambda s: (-len(s), s))
+        self._banned_re = (
+            re.compile("|".join(re.escape(k) for k in sorted_banned_keys))
+            if sorted_banned_keys
+            else None
+        )
+
+    def scan_banned(self, text: str) -> list[tuple[str, str]]:
+        if not self._banned_re:
+            return []
+        masked = self._prot_re.sub(PROT_TOKEN, text) if self._prot_re else text
+        hits: list[tuple[str, str]] = []
+        # Single left-to-right non-overlapping longest-first pass prevents double-reporting
+        # overlapping banned entries (e.g., '闭环赋能' emits 1 hit, never '闭环赋能' + '赋能').
+        for m in self._banned_re.finditer(masked):
+            bad = m.group(0)
+            hits.append((bad, self.banned_calques[bad]))
+        return hits
+
+
+def load_structured_config(path: Path, *, label: str = "Config") -> dict[str, object]:
+    """Fail-closed config loader ([BUG-6] fix): raises FileNotFoundError when path does not exist."""
+    if not path.is_file():
+        raise FileNotFoundError(f"{label} file not found: {path}")
     raw = path.read_text(encoding="utf-8")
     try:
-        return json.loads(raw)
+        loaded = json.loads(raw)
+        if not isinstance(loaded, dict):
+            raise ValueError(f"{label} '{path}' must decode to a JSON/YAML mapping.")
+        return loaded
     except json.JSONDecodeError:
         try:
             import yaml  # type: ignore
 
             loaded = yaml.safe_load(raw)
-            return loaded if isinstance(loaded, dict) else {}
+            if not isinstance(loaded, dict):
+                raise ValueError(f"{label} '{path}' must decode to a YAML mapping.")
+            return loaded
         except ImportError as exc:
             raise RuntimeError(
-                f"Config '{path}' uses non-JSON YAML syntax and PyYAML is not installed. "
+                f"{label} '{path}' uses non-JSON YAML syntax and PyYAML is not installed. "
                 "Format presets as JSON-compatible YAML or install PyYAML."
             ) from exc
 
 
-def mask_protected(text: str, protected_terms: list[str]) -> str:
-    masked = text
-    for term in sorted(set(t for t in protected_terms if t), key=len, reverse=True):
-        masked = masked.replace(term, PROT_TOKEN)
-    return masked
+def resolve_preset_path(preset_arg: str) -> tuple[str, Path]:
+    """Resolve canonical preset name, legacy alias, or explicit path; fail closed on typos."""
+    p = Path(preset_arg)
+    if p.is_file():
+        return p.stem, p.resolve()
+
+    key = preset_arg.strip()
+    if key in CANONICAL_PRESETS:
+        return key, CANONICAL_PRESETS[key]
+    if key in PRESET_ALIASES:
+        canon = PRESET_ALIASES[key]
+        return canon, CANONICAL_PRESETS[canon]
+
+    # Transparently route legacy paths pointing at `<.../presets/<legacy>.yaml>`
+    if p.suffix.lower() in {".yaml", ".yml", ".json"} and p.parent.name == "presets":
+        stem = p.stem
+        if stem in CANONICAL_PRESETS:
+            return stem, CANONICAL_PRESETS[stem]
+        if stem in PRESET_ALIASES:
+            canon = PRESET_ALIASES[stem]
+            return canon, CANONICAL_PRESETS[canon]
+
+    raise FileNotFoundError(
+        f"Preset '{preset_arg}' not found. Available canonical presets: {tuple(CANONICAL_PRESETS.keys())} "
+        f"(aliases: {tuple(PRESET_ALIASES.keys())})."
+    )
+
+
+def discover_project_profile(target: Path, explicit_profile: str = "") -> tuple[Path | None, dict[str, object]]:
+    if explicit_profile:
+        p = Path(explicit_profile)
+        return p.resolve().parent.parent, load_structured_config(p, label="Project profile")
+
+    start = target.resolve() if target.resolve().is_dir() else target.resolve().parent
+    home = Path.home().resolve()
+    cur = start
+    while True:
+        cand = cur / ".research-collab" / "profile.yaml"
+        if cand.is_file():
+            return cur, load_structured_config(cand, label="Project profile")
+        if cur == cur.parent or cur == home or (cur / ".git").exists():
+            break
+        cur = cur.parent
+    return None, {}
+
+
+def resolve_effective_config(
+    *,
+    scope_arg: str,
+    preset_arg: str,
+    terminology_arg: str,
+    project_profile_arg: str,
+    target: Path,
+) -> tuple[str, str, dict[str, object]]:
+    """Merge configuration according to 4-level `--scope {auto, global, pack, project, <subscope>}`."""
+    if scope_arg == "global":
+        if preset_arg:
+            # Still validate `--preset` fail-closed even if global scope ignores domain wordlists
+            resolve_preset_path(preset_arg)
+        if terminology_arg:
+            load_structured_config(Path(terminology_arg), label="Terminology ledger")
+        return "global", "none", {
+            "protected_terms": [],
+            "banned_calques_zh": {},
+            "banned_plot_labels_en": [],
+            "sentence_rhythm_zh": {},
+        }
+
+    ws_root, proj_cfg = discover_project_profile(target, project_profile_arg)
+    subscopes = proj_cfg.get("subscopes", {})
+    matched_subscope_name = ""
+    sub_cfg: dict[str, object] = {}
+
+    if scope_arg not in {"auto", "pack", "project"}:
+        if not isinstance(subscopes, dict) or scope_arg not in subscopes:
+            raise ValueError(
+                f"Unknown --scope '{scope_arg}'. Expected auto, global, pack, project, "
+                "or a named subscope in .research-collab/profile.yaml."
+            )
+        matched_subscope_name = scope_arg
+        raw_sub = subscopes[scope_arg]
+        if isinstance(raw_sub, dict):
+            sub_cfg = raw_sub
+    elif scope_arg in {"auto", "project"} and ws_root is not None and isinstance(subscopes, dict):
+        try:
+            rel_target = target.resolve().relative_to(ws_root).as_posix()
+        except ValueError:
+            rel_target = ""
+        best_prefix_len = -1
+        for sname, sbody in subscopes.items():
+            if not isinstance(sbody, dict):
+                continue
+            prefix = str(sbody.get("path_prefix", sname)).strip("/")
+            if prefix and (rel_target == prefix or rel_target.startswith(prefix + "/")):
+                if len(prefix) > best_prefix_len:
+                    best_prefix_len = len(prefix)
+                    matched_subscope_name = str(sname)
+                    sub_cfg = sbody
+
+    effective_preset_arg = preset_arg
+    if not effective_preset_arg and scope_arg != "pack":
+        effective_preset_arg = str(sub_cfg.get("preset") or proj_cfg.get("preset") or "")
+
+    preset_name = "none"
+    preset_cfg: dict[str, object] = {}
+    if effective_preset_arg:
+        preset_name, preset_path = resolve_preset_path(effective_preset_arg)
+        preset_cfg = load_structured_config(preset_path, label="Preset")
+        preset_name = str(preset_cfg.get("name", preset_name))
+
+    term_cfg: dict[str, object] = {}
+    if terminology_arg:
+        term_cfg = load_structured_config(Path(terminology_arg), label="Terminology ledger")
+
+    protected_terms: list[str] = [
+        *list(preset_cfg.get("protected_terms", [])),  # type: ignore[arg-type]
+        *list(term_cfg.get("protected_terms", [])),  # type: ignore[arg-type]
+    ]
+    banned_calques: dict[str, str] = dict(preset_cfg.get("banned_calques_zh", {}))  # type: ignore[arg-type]
+    banned_plot_labels: list[str] = list(preset_cfg.get("banned_plot_labels_en", []))  # type: ignore[arg-type]
+    rhythm_cfg: dict[str, object] = dict(preset_cfg.get("sentence_rhythm_zh", {}))  # type: ignore[arg-type]
+
+    if scope_arg != "pack" and proj_cfg:
+        protected_terms.extend(list(proj_cfg.get("protected_terms", [])))  # type: ignore[arg-type]
+        banned_calques.update(dict(proj_cfg.get("banned_calques_zh", {})))  # type: ignore[arg-type]
+        banned_plot_labels.extend(list(proj_cfg.get("banned_plot_labels_en", [])))  # type: ignore[arg-type]
+        rhythm_cfg.update(dict(proj_cfg.get("sentence_rhythm_zh", {})))  # type: ignore[arg-type]
+
+    if scope_arg != "pack" and sub_cfg:
+        protected_terms.extend(list(sub_cfg.get("protected_terms", [])))  # type: ignore[arg-type]
+        banned_calques.update(dict(sub_cfg.get("banned_calques_zh", {})))  # type: ignore[arg-type]
+        banned_plot_labels.extend(list(sub_cfg.get("banned_plot_labels_en", [])))  # type: ignore[arg-type]
+        rhythm_cfg.update(dict(sub_cfg.get("sentence_rhythm_zh", {})))  # type: ignore[arg-type]
+
+    resolved_scope = (
+        matched_subscope_name
+        if matched_subscope_name
+        else ("project" if (scope_arg == "project" or (scope_arg == "auto" and bool(proj_cfg))) else "pack")
+    )
+    return resolved_scope, preset_name, {
+        "protected_terms": protected_terms,
+        "banned_calques_zh": banned_calques,
+        "banned_plot_labels_en": banned_plot_labels,
+        "sentence_rhythm_zh": rhythm_cfg,
+    }
+
+
+def sanitize_inline_markdown(line: str) -> str:
+    """Replace inline code identifiers, URLs, and book titles while keeping formatted numeric metrics visible."""
+
+    def _repl_code(m: re.Match[str]) -> str:
+        inner = m.group(1).strip()
+        if _PURE_METRIC_SPAN_RE.match(inner):
+            return inner
+        return CODE_TOKEN
+
+    cleaned = _INLINE_CODE_RE.sub(_repl_code, line)
+    cleaned = re.sub(r"\]\([^)\s]+\)", "]", cleaned)
+    cleaned = re.sub(r"https?://\S+", "〖URL〗", cleaned)
+    cleaned = re.sub(r"《[^》\n]+》", BOOK_TOKEN, cleaned)
+    return cleaned
+
+
+def check_percent_vs_pp_confusion(line: str, line_no: int, file_rel: str) -> list[dict[str, object]]:
+    issues: list[dict[str, object]] = []
+    seen_spans: set[str] = set()
+
+    for m in _PROP_DIFF_PCT_RE.finditer(line):
+        snip = m.group(0)
+        seen_spans.add(snip)
+        issues.append(
+            {
+                "severity": "FAIL",
+                "rule": "percent_vs_percentage_point_confusion",
+                "file": file_rel,
+                "line": line_no,
+                "snippet": snip,
+                "message": f"Proportion/rate difference '{snip}' uses '%'; report percentage-point differences as '个百分点' or 'pp'.",
+            }
+        )
+
+    pairs: list[tuple[float, float]] = []
+    for pat in (_PAIR_PCT_ARROW_RE, _PAIR_PCT_FROM_TO_RE):
+        for pm in pat.finditer(line):
+            pairs.append((float(pm.group(1)), float(pm.group(2))))
+
+    if pairs:
+        for cm in _CHANGE_PCT_RE.finditer(line):
+            delta_str = cm.group(1)
+            delta = float(delta_str)
+            decimals = len(delta_str.split(".")[1]) if "." in delta_str else 0
+            tol = 0.55 * (10 ** (-decimals))
+            rel_separation = 0.25 if decimals == 0 else max(1.5 * (10 ** (-decimals)), 2.0 * tol)
+            for a, b in pairs:
+                if a <= 0:
+                    continue
+                pp_diff = abs(a - b)
+                rel_diff = (pp_diff / a) * 100.0
+                if abs(pp_diff - delta) <= tol and abs(rel_diff - delta) > rel_separation:
+                    snip = cm.group(0)
+                    if snip not in seen_spans:
+                        seen_spans.add(snip)
+                        issues.append(
+                            {
+                                "severity": "FAIL",
+                                "rule": "percent_vs_percentage_point_confusion",
+                                "file": file_rel,
+                                "line": line_no,
+                                "snippet": snip,
+                                "message": (
+                                    f"Change from {a}% to {b}% equals {pp_diff:.2f} percentage points (pp), "
+                                    f"not '{snip}' (relative change is {rel_diff:.2f}%)."
+                                ),
+                            }
+                        )
+    return issues
 
 
 def check_universal_invariants(line: str, line_no: int, file_rel: str) -> list[dict[str, object]]:
@@ -105,11 +628,62 @@ def check_universal_invariants(line: str, line_no: int, file_rel: str) -> list[d
                 "rule": "negative_zero",
                 "file": file_rel,
                 "line": line_no,
-                "snippet": m.group(0),
-                "message": f"Eliminate signed negative zero '{m.group(0)}'.",
+                "snippet": m.group(0).strip(),
+                "message": f"Eliminate signed negative zero '{m.group(0).strip()}'.",
             }
         )
+    for m in _DOUBLE_NEG_DIR_RE.finditer(line):
+        issues.append(
+            {
+                "severity": "FAIL",
+                "rule": "double_negative_direction",
+                "file": file_rel,
+                "line": line_no,
+                "snippet": m.group(0),
+                "message": f"Directional double negation '{m.group(0)}'; use unsigned magnitude after downward verbs.",
+            }
+        )
+    for m in _REDUNDANT_PLUS_DIR_RE.finditer(line):
+        issues.append(
+            {
+                "severity": "FAIL",
+                "rule": "double_negative_direction",
+                "file": file_rel,
+                "line": line_no,
+                "snippet": m.group(0),
+                "message": f"Redundant '+' sign after upward directional verb in '{m.group(0)}'.",
+            }
+        )
+
+    issues.extend(check_percent_vs_pp_confusion(line, line_no, file_rel))
+
+    # Small-sample decimal percentage check (SAMPL: N < 100)
+    for clause in re.split(r"[。！？!?；;\n]", line):
+        n_match = _SMALL_N_RE.search(clause)
+        if n_match and 1 <= int(n_match.group(1)) < 100:
+            for dm in _DECIMAL_PCT_RE.finditer(clause):
+                issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "small_sample_decimal_percentage",
+                        "file": file_rel,
+                        "line": line_no,
+                        "snippet": dm.group(0),
+                        "message": (
+                            f"Sample size N={n_match.group(1)} (< 100) cannot support decimal percentage "
+                            f"'{dm.group(0)}' (SAMPL guideline: report integer percentage/pp)."
+                        ),
+                    }
+                )
+
+    has_analytic_exact = bool(_ANALYTIC_EXACT_CONTEXT_RE.search(line))
+    has_resampling = bool(_RESAMPLING_CONTEXT_RE.search(line))
     for m in _FLOOR_P_RE.finditer(line):
+        p_char = m.group(1)
+        if has_analytic_exact and not has_resampling:
+            continue
+        if p_char == "P" and not has_resampling:
+            continue
         issues.append(
             {
                 "severity": "FAIL",
@@ -117,20 +691,22 @@ def check_universal_invariants(line: str, line_no: int, file_rel: str) -> list[d
                 "file": file_rel,
                 "line": line_no,
                 "snippet": m.group(0),
-                "message": f"Discrete resampling floor '{m.group(0)}' detected; report strict inequality (e.g. 'p < 0.001' or 'p < 0.01').",
+                "message": f"Discrete resampling floor '{m.group(0)}' detected; report strict inequality (e.g. 'p < 0.001').",
             }
         )
+
     for m in _DOUBLE_P_PAREN_RE.finditer(line):
         issues.append(
             {
-                "severity": "WARN",
+                "severity": "FAIL",
                 "rule": "stacked_double_pvalue",
                 "file": file_rel,
                 "line": line_no,
                 "snippet": m.group(0),
-                "message": "Avoid stacking dual defensive p-values in one parenthetical; keep primary test in main text and move secondary sensitivity to SI.",
+                "message": "Avoid stacking dual defensive p-values in one parenthetical; keep primary test in main text and move secondary check to Methods/SI.",
             }
         )
+
     for m in _INCOMPLETE_2D_UNIT_RE.finditer(line):
         u = m.group(3)
         issues.append(
@@ -140,124 +716,535 @@ def check_universal_invariants(line: str, line_no: int, file_rel: str) -> list[d
                 "file": file_rel,
                 "line": line_no,
                 "snippet": m.group(0),
-                "message": f"Incomplete 2D unit '{m.group(0)}'; attach unit to each dimension ('{m.group(1)} {u} × {m.group(2)} {u}').",
+                "message": f"Incomplete 2D spatial unit '{m.group(0)}'; attach length unit to each dimension ('{m.group(1)} {u} × {m.group(2)} {u}').",
+            }
+        )
+
+    for m in _PLACEHOLDER_RE.finditer(line):
+        issues.append(
+            {
+                "severity": "FAIL",
+                "rule": "placeholder_marker_leak",
+                "file": file_rel,
+                "line": line_no,
+                "snippet": m.group(0),
+                "message": f"Unresolved draft placeholder '{m.group(0)}' in deliverable text.",
             }
         )
     return issues
 
 
+def _is_valid_zh_author_token(token: str) -> bool:
+    if not (2 <= len(token) <= 4):
+        return False
+    if any(token.endswith(sfx) for sfx in _NON_AUTHOR_ZH_SUFFIXES):
+        return False
+    return True
+
+
+def _expand_bracket_numbers(spec: str) -> set[int]:
+    nums: set[int] = set()
+    for part in re.split(r"[,，]", spec):
+        part = part.strip()
+        if not part:
+            continue
+        m_rng = re.match(r"^(\d{1,3})\s*[-–—]\s*(\d{1,3})$", part)
+        if m_rng:
+            lo, hi = int(m_rng.group(1)), int(m_rng.group(2))
+            if 1 <= lo <= hi <= 500:
+                nums.update(range(lo, hi + 1))
+        elif part.isdigit():
+            val = int(part)
+            if 1 <= val <= 500:
+                nums.add(val)
+    return nums
+
+
 def check_citations_1to1(body_lines: list[str], ref_lines: list[str], file_rel: str) -> list[dict[str, object]]:
+    """Bidirectional 1:1 citation closure supporting `&`/`and`, Chinese author-year, and `[1]` numbered refs ([BUG-5] fix)."""
     if not ref_lines:
         return []
     issues: list[dict[str, object]] = []
-    body_text = "\n".join(body_lines)
+    body_text = "\n".join(sanitize_inline_markdown(l) for l in body_lines)
 
-    # Extract `(Author et al., 2020; Smith and Lee, 2018)` and narrative `Author et al. (2020)`
-    cited_keys: set[tuple[str, str]] = set()
-    for m in re.finditer(
-        r"\b([A-Z][A-Za-z'-]+)(?:\s+(?:et\s+al\.|and\s+[A-Z][A-Za-z'-]+))?\s*[（(](\d{4}[a-z]?)[）)]",
-        body_text,
-    ):
-        cited_keys.add((m.group(1).lower(), m.group(2)))
-    for paren in re.findall(r"[（(]([^（）()\n]{4,140})[）)]", body_text):
-        for seg in re.split(r"[;；]", paren):
-            m = re.search(r"\b([A-Z][A-Za-z'-]+)(?:\s+et\s+al\.|\s+and\s+[A-Z][A-Za-z'-]+)?\s*,\s*(\d{4}[a-z]?)\b", seg)
-            if m:
-                cited_keys.add((m.group(1).lower(), m.group(2)))
+    # Parse reference entries first so eponym disambiguation can consult actual bibliography entries
+    ref_entries: list[dict[str, object]] = []
+    ref_ay_set: set[tuple[str, str]] = set()
+    ref_num_set: set[int] = set()
+    has_explicit_bracket_refs = False
 
-    ref_keys: set[tuple[str, str]] = set()
     for rline in ref_lines:
-        s = rline.strip().lstrip("-*0123456789. ")
+        s = rline.strip()
         if not s:
             continue
-        m_surname = re.match(r"^([A-Z][A-Za-z'-]+)", s)
-        m_year = re.search(r"\b(19\d{2}|20\d{2})[a-z]?\b", s)
-        if m_surname and m_year:
-            yr_full = re.search(r"\b(?:19|20)\d{2}[a-z]?\b", s)
-            ref_keys.add((m_surname.group(1).lower(), yr_full.group(0) if yr_full else m_year.group(0)))
+        idx_num: int | None = None
+        m_brk = re.match(r"^\[(\d{1,3})\]\s*(.+)$", s)
+        m_dot = re.match(r"^(\d{1,3})\.\s+(.+)$", s)
+        if m_brk:
+            has_explicit_bracket_refs = True
+            idx_num = int(m_brk.group(1))
+            s = m_brk.group(2).strip()
+        elif m_dot:
+            idx_num = int(m_dot.group(1))
+            s = m_dot.group(2).strip()
+        else:
+            s = s.lstrip("-*• ").strip()
+        if not s:
+            continue
 
-    for surname, yr in sorted(cited_keys - ref_keys):
+        ay: tuple[str, str] | None = None
+        m_yr = re.search(r"\b((?:18|19|20)\d{2}[a-z]?)\b", s)
+        m_en = re.match(r"^([A-Z][A-Za-z'`-]+)", s)
+        m_zh = re.match(r"^([\u4e00-\u9fff]{2,4})(?=[,，.。\s、和与等（(])", s)
+        if m_en and m_yr:
+            ay = (m_en.group(1).lower(), m_yr.group(1))
+        elif m_zh and m_yr:
+            ay = (m_zh.group(1), m_yr.group(1))
+
+        if idx_num is not None:
+            ref_num_set.add(idx_num)
+        if ay is not None:
+            ref_ay_set.add(ay)
+        if idx_num is not None or ay is not None:
+            label = f"[{idx_num}]" if (has_explicit_bracket_refs and ay is None) else (
+                f"{ay[0].title() if ay[0].isascii() else ay[0]} ({ay[1]})" if ay else f"[{idx_num}]"
+            )
+            ref_entries.append({"index": idx_num, "ay": ay, "label": label})
+
+    cited_ay: set[tuple[str, str]] = set()
+
+    # 1. Narrative English author-year: `Smith (2020)`, `Smith & Lee (2020)`, `Smith and Lee (2020)`, `Smith et al. (2020)`
+    en_narr_re = re.compile(
+        r"\b([A-Z][A-Za-z'`-]+)(?:\s+(?:et\s+al\.|(?:and|&)\s+[A-Z][A-Za-z'`-]+))?\s*[（(]((?:18|19|20)\d{2}[a-z]?)[）)]"
+    )
+    for m in en_narr_re.finditer(body_text):
+        surname = m.group(1).lower()
+        yr = m.group(2)
+        if surname in _NON_AUTHOR_HEADWORDS:
+            continue
+        if surname in _METHOD_EPONYMS and (surname, yr) not in ref_ay_set:
+            continue
+        cited_ay.add((surname, yr))
+
+    # 2. Narrative Chinese author-year: `张三和李四 (2021)`, `王五等 (2022)`
+    zh_narr_multi_re = re.compile(
+        r"([\u4e00-\u9fff]{2,8})\s*(?:(?:和|与|、)\s*[\u4e00-\u9fff]{2,4}|等)\s*[（(]((?:18|19|20)\d{2}[a-z]?)[）)]"
+    )
+    for m in zh_narr_multi_re.finditer(body_text):
+        raw_cand = m.group(1)
+        yr = m.group(2)
+        parts = re.split(r"(?:根据|按照|结合|参考|对比|参见|正如|[与和及同跟如按据由在而但且或的])", raw_cand)
+        cand = parts[-1].strip()
+        for slen in (3, 2):
+            if len(cand) > slen and (cand[-slen:], yr) in ref_ay_set:
+                cand = cand[-slen:]
+                break
+        if _is_valid_zh_author_token(cand):
+            cited_ay.add((cand, yr))
+
+    # 3. Parenthetical citations: `(Smith & Lee, 2020; Wang et al., 2021; 张三和李四, 2021)`
+    for paren in re.findall(r"[（(]([^（）()\n]{4,180})[）)]", body_text):
+        for seg in re.split(r"[;；]", paren):
+            seg = seg.strip()
+            m_en_p = re.search(
+                r"\b([A-Z][A-Za-z'`-]+)(?:\s+et\s+al\.|\s+(?:and|&)\s+[A-Z][A-Za-z'`-]+)?\s*[,，]\s*((?:18|19|20)\d{2}[a-z]?)\b",
+                seg,
+            )
+            if m_en_p:
+                surname = m_en_p.group(1).lower()
+                yr = m_en_p.group(2)
+                if surname not in _NON_AUTHOR_HEADWORDS:
+                    cited_ay.add((surname, yr))
+                continue
+            m_zh_p = re.search(
+                r"([\u4e00-\u9fff]{2,4})(?:\s*(?:(?:和|与|、)\s*[\u4e00-\u9fff]{2,4}|等))?\s*[,，]\s*((?:18|19|20)\d{2}[a-z]?)\b",
+                seg,
+            )
+            if m_zh_p:
+                cand = m_zh_p.group(1)
+                if len(cand) >= 3 and cand[0] in "与和及同跟如按据由":
+                    cand = cand[1:]
+                if _is_valid_zh_author_token(cand):
+                    cited_ay.add((cand, m_zh_p.group(2)))
+
+    # 4. Numbered bracket citations: `[1]`, `[1, 3]`, `[2-4]`
+    cited_nums: set[int] = set()
+    for m_num in re.finditer(r"(?<![A-Za-z0-9_`^])\[(\d{1,3}(?:\s*[,，\-–—]\s*\d{1,3})*)\](?!\()", body_text):
+        cited_nums.update(_expand_bracket_numbers(m_num.group(1)))
+
+    for author, yr in sorted(cited_ay - ref_ay_set):
+        disp = f"{author.title() if author.isascii() else author} ({yr})"
         issues.append(
             {
                 "severity": "FAIL",
                 "rule": "citation_missing_in_references",
                 "file": file_rel,
                 "line": 0,
-                "snippet": f"{surname.title()} ({yr})",
-                "message": f"In-text citation '{surname.title()} ({yr})' has no matching entry in References.",
+                "snippet": disp,
+                "message": f"In-text citation '{disp}' has no matching entry in References.",
             }
         )
-    for surname, yr in sorted(ref_keys - cited_keys):
+
+    if cited_nums and (has_explicit_bracket_refs or ref_num_set):
+        for num in sorted(cited_nums - ref_num_set):
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "citation_missing_in_references",
+                    "file": file_rel,
+                    "line": 0,
+                    "snippet": f"[{num}]",
+                    "message": f"In-text numbered citation '[{num}]' has no matching entry in References.",
+                }
+            )
+
+    for entry in ref_entries:
+        e_idx = entry["index"]
+        e_ay = entry["ay"]
+        matched_by_ay = e_ay is not None and e_ay in cited_ay
+        matched_by_num = e_idx is not None and e_idx in cited_nums
+        if not matched_by_ay and not matched_by_num:
+            lbl = str(entry["label"])
+            issues.append(
+                {
+                    "severity": "WARN",
+                    "rule": "uncited_reference_entry",
+                    "file": file_rel,
+                    "line": 0,
+                    "snippet": lbl,
+                    "message": f"Reference entry '{lbl}' is never cited in body prose.",
+                }
+            )
+    return issues
+
+
+def check_tex_braces_and_citations(raw: str, path: Path, file_rel: str) -> list[dict[str, object]]:
+    """Check LaTeX curly-brace balance and bidirectional `\\cite*` vs `.bib`/`\\bibitem` closure."""
+    issues: list[dict[str, object]] = []
+    lines = raw.splitlines()
+
+    depth = 0
+    first_unclosed_line = 0
+    in_verbatim = False
+    comment_stripped_lines: list[str] = []
+
+    for idx, raw_line in enumerate(lines, start=1):
+        if r"\begin{verbatim}" in raw_line:
+            in_verbatim = True
+        if r"\end{verbatim}" in raw_line:
+            in_verbatim = False
+            continue
+        if in_verbatim:
+            continue
+        clean = re.sub(r"(?<!\\)%.*$", "", raw_line)
+        comment_stripped_lines.append(clean)
+        i = 0
+        while i < len(clean):
+            ch = clean[i]
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == "{":
+                if depth == 0:
+                    first_unclosed_line = idx
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth < 0:
+                    issues.append(
+                        {
+                            "severity": "FAIL",
+                            "rule": "unbalanced_latex_braces",
+                            "file": file_rel,
+                            "line": idx,
+                            "snippet": clean.strip()[:50],
+                            "message": "Unmatched closing curly brace '}' in LaTeX source.",
+                        }
+                    )
+                    depth = 0
+            i += 1
+
+    if depth > 0:
         issues.append(
             {
-                "severity": "WARN",
-                "rule": "uncited_reference_entry",
+                "severity": "FAIL",
+                "rule": "unbalanced_latex_braces",
                 "file": file_rel,
-                "line": 0,
-                "snippet": f"{surname.title()} ({yr})",
-                "message": f"Reference entry '{surname.title()} ({yr})' is never cited in body prose.",
+                "line": first_unclosed_line or len(lines),
+                "snippet": "{...",
+                "message": f"Unclosed curly brace(s) in LaTeX source ({depth} unclosed '{{' remaining at EOF).",
             }
         )
+
+    joined = "\n".join(comment_stripped_lines)
+    cited_keys: set[str] = set()
+    cite_cmd_re = re.compile(
+        r"\\(?:cite[a-zA-Z]*|parencite|textcite|autocite)\*?(?:\[[^\]]*\])*\{([^}]+)\}"
+    )
+    for m in cite_cmd_re.finditer(joined):
+        for k in m.group(1).split(","):
+            ks = k.strip()
+            if ks and ks != "*":
+                cited_keys.add(ks)
+
+    bib_keys: set[str] = set()
+    has_bib_source = False
+
+    for m in re.finditer(r"\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}", joined):
+        has_bib_source = True
+        ks = m.group(1).strip()
+        if ks:
+            bib_keys.add(ks)
+
+    bib_files: list[Path] = []
+    for m in re.finditer(r"\\bibliography\{([^}]+)\}", joined):
+        for bname in m.group(1).split(","):
+            bs = bname.strip()
+            if not bs:
+                continue
+            bp = path.parent / (bs if bs.endswith(".bib") else f"{bs}.bib")
+            if bp.is_file():
+                bib_files.append(bp)
+    for m in re.finditer(r"\\addbibresource\{([^}]+)\}", joined):
+        bs = m.group(1).strip()
+        if bs:
+            bp = path.parent / bs
+            if bp.is_file():
+                bib_files.append(bp)
+
+    entry_re = re.compile(r"@([A-Za-z]+)\s*\{\s*([^,\s]+)\s*,")
+    for bp in bib_files:
+        has_bib_source = True
+        bib_raw = bp.read_text(encoding="utf-8", errors="replace")
+        for em in entry_re.finditer(bib_raw):
+            etype = em.group(1).lower()
+            if etype not in {"comment", "string", "preamble"}:
+                bib_keys.add(em.group(2).strip())
+
+    if has_bib_source:
+        for k in sorted(cited_keys - bib_keys):
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "citation_missing_in_references",
+                    "file": file_rel,
+                    "line": 0,
+                    "snippet": f"\\cite{{{k}}}",
+                    "message": f"LaTeX citation key '{k}' is missing from bibliography (.bib / \\bibitem).",
+                }
+            )
+        for k in sorted(bib_keys - cited_keys):
+            issues.append(
+                {
+                    "severity": "WARN",
+                    "rule": "uncited_reference_entry",
+                    "file": file_rel,
+                    "line": 0,
+                    "snippet": k,
+                    "message": f"Bibliography entry '{k}' is never cited via \\cite* in the LaTeX document.",
+                }
+            )
+
     return issues
+
+
+def _count_metric_numbers(sentence: str) -> int:
+    cleaned = sentence.replace(CODE_TOKEN, " ").replace(BOOK_TOKEN, " ").replace(PROT_TOKEN, " ")
+    cleaned = re.sub(r"(?:Fig\.?|Figure|Table|图|表)\s*S?\d+[a-zA-Z]?", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bP(?:5|10|20|25|50|75|80|90|95|99)\b", " ", cleaned)
+    cleaned = re.sub(
+        r"\b(?:INT4|INT8|FP8|FP16|BF16|FP32|TF32|UTF-8|HTTP|IPv4|IPv6|H100|A100|V100|\d+K|\d+-bit)\b",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return len(re.findall(r"(?<![A-Za-z0-9_])[+-−]?\d+(?:\.\d+)?%?", cleaned))
+
+
+def _is_text_card_table_row(stripped_row: str) -> bool:
+    cells = [c.strip() for c in stripped_row.strip("|").split("|")]
+    for cell in cells:
+        clean = re.sub(r"[*`]", "", cell)
+        if len(_CJK_RE.findall(clean)) >= 22 or any(p in clean for p in ("。", "；", "！")):
+            return True
+    return False
 
 
 def audit_prose_file(
     path: Path,
     file_rel: str,
     profile: str,
-    protected_terms: list[str],
-    banned_calques: dict[str, str],
+    subprofile: str,
+    scope: str,
+    automaton: CompiledTermAutomaton,
     rhythm_cfg: dict[str, object],
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     raw = path.read_text(encoding="utf-8", errors="replace")
     lines = raw.splitlines()
     issues: list[dict[str, object]] = []
 
+    is_resume_brief = profile == "resume_brief" or subprofile == "resume_brief"
+    eff_profile = "showcase_zh" if profile == "resume_brief" else profile
+    enforce_pack = scope != "global"
+
+    if eff_profile == "manuscript_en_tex":
+        issues.extend(check_tex_braces_and_citations(raw, path, file_rel))
+
     in_code_fence = False
-    in_references = False
-    in_appendix = False
+    in_html_comment = False
+    in_tex_skip_env = False
+    section_kind = "body"  # body | methods | captions | appendix | references
     body_lines: list[str] = []
     ref_lines: list[str] = []
     sent_hanzi_counts: list[int] = []
     long_parens = 0
+    flagged_text_card_table = False
 
-    max_hanzi = int(rhythm_cfg.get("max_sentence_hanzi", 125))
-    max_vis = int(rhythm_cfg.get("max_visible_chars", 180))
+    max_hanzi = int(rhythm_cfg.get("max_sentence_hanzi", 120 if eff_profile == "showcase_zh" else 125))
+    max_vis = int(rhythm_cfg.get("max_visible_chars", 185))
     max_paren = int(rhythm_cfg.get("max_parenthetical_chars", 24))
+    max_nums = int(
+        rhythm_cfg.get(
+            "max_numbers_per_resume_bullet" if is_resume_brief else "max_numbers_per_sentence",
+            6 if is_resume_brief else 10,
+        )
+    )
 
-    for idx, line in enumerate(lines, start=1):
-        stripped = line.strip()
-        if stripped.startswith("```"):
+    for idx, raw_line in enumerate(lines, start=1):
+        stripped = raw_line.strip()
+        if stripped.startswith(("```", "~~~")):
             in_code_fence = not in_code_fence
             continue
         if in_code_fence:
             continue
 
-        if profile == "manuscript_en_tex":
-            line = re.sub(r"(?<!\\)%.*$", "", line)
-            stripped = line.strip()
+        # Multi-line HTML comment stripping with line preservation
+        if in_html_comment:
+            if "-->" in raw_line:
+                raw_line = raw_line.split("-->", 1)[1]
+                in_html_comment = False
+            else:
+                continue
+        while "<!--" in raw_line:
+            pre, post = raw_line.split("<!--", 1)
+            if "-->" in post:
+                raw_line = pre + post.split("-->", 1)[1]
+            else:
+                raw_line = pre
+                in_html_comment = True
+                break
+
+        if eff_profile == "manuscript_en_tex":
+            raw_line = re.sub(r"(?<!\\)%.*$", "", raw_line)
+            s_tex = raw_line.strip()
+            if re.match(r"^\\begin\{(?:tabular|longtable|thebibliography|equation\*?|align\*?)\}", s_tex):
+                in_tex_skip_env = True
+                continue
+            if re.match(r"^\\end\{(?:tabular|longtable|thebibliography|equation\*?|align\*?)\}", s_tex):
+                in_tex_skip_env = False
+                continue
+            if in_tex_skip_env:
+                continue
+
+        stripped = raw_line.strip()
         if not stripped:
+            flagged_text_card_table = False
             continue
 
-        if re.match(r"^#{1,3}\s*(参考文献|References|Bibliography)\b", stripped, re.I):
-            in_references = True
-            in_appendix = False
-            continue
-        if re.match(r"^#{1,3}\s*(附\s*\d*|附录|Appendix)\b", stripped, re.I):
-            in_appendix = True
-            in_references = False
+        # Section tracking
+        m_hdr = re.match(r"^#{1,4}\s*(.+)$", stripped)
+        if m_hdr:
+            htitle = m_hdr.group(1).strip()
+            if re.search(r"^(?:参考文献|References|Bibliography)\b", htitle, re.I):
+                section_kind = "references"
+            elif re.search(r"^(?:附\s*\d*|附录|补充说明|补充材料|Appendix)\b", htitle, re.I):
+                section_kind = "appendix"
+            elif re.search(r"(?:资料|数据与方法|材料与方法|研究方法|^方法\b|实验设置|基准设置|Data|Methods|Experimental\s+Setup)", htitle, re.I):
+                section_kind = "methods"
+            elif re.search(r"^(?:图注|表注|图题|Figure\s+Captions|Captions)\b", htitle, re.I):
+                section_kind = "captions"
+            else:
+                section_kind = "body"
             continue
 
-        if in_references:
+        if section_kind == "references":
             ref_lines.append(stripped)
             continue
 
-        if not in_appendix:
-            body_lines.append(line)
+        if _TABLE_SEP_RE.match(stripped):
+            continue
 
-        issues.extend(check_universal_invariants(line, idx, file_rel))
+        is_table_row = stripped.startswith("|") and stripped.endswith("|")
+        is_standalone_caption = section_kind == "captions" or bool(
+            re.match(r"^(?:图|表|Fig\.?|Figure|Table)\s*S?\d+\s*(?:[：:.]|（\s*[a-zA-Z]\s*）|\(\s*[a-zA-Z]\s*\))", stripped)
+        )
 
-        if profile in {"manuscript_zh", "si_zh"}:
+        if section_kind != "appendix":
+            body_lines.append(raw_line)
+
+        # Check subject hijack on raw line before stripping backticked script names (`pool_monitor.py`)
+        if enforce_pack and section_kind not in {"methods", "captions", "appendix"} and not is_table_row and not is_standalone_caption:
+            if eff_profile in {"manuscript_zh", "showcase_zh"}:
+                for m_sub in _CARRIER_SUBJECT_ZH_RE.finditer(raw_line):
+                    issues.append(
+                        {
+                            "severity": "WARN",
+                            "rule": "carrier_or_script_as_subject",
+                            "file": file_rel,
+                            "line": idx,
+                            "snippet": m_sub.group(0).strip()[:48],
+                            "message": "Place physical entities or system mechanisms in the grammatical subject slot; demote figure/table/script names to parenthetical anchors.",
+                        }
+                    )
+            elif eff_profile == "manuscript_en_tex":
+                for m_sub in _CARRIER_SUBJECT_EN_RE.finditer(raw_line):
+                    issues.append(
+                        {
+                            "severity": "WARN",
+                            "rule": "carrier_or_script_as_subject",
+                            "file": file_rel,
+                            "line": idx,
+                            "snippet": m_sub.group(0).strip()[:48],
+                            "message": "Lead with domain entities/mechanisms as subject rather than 'Fig. X shows / Table Y lists'.",
+                        }
+                    )
+
+        # Check workshop jargon leaks before replacing inline backtick spans
+        if enforce_pack:
+            for m_wj in _WORKSHOP_TAG_RE.finditer(raw_line):
+                issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "workshop_jargon_leak",
+                        "file": file_rel,
+                        "line": idx,
+                        "snippet": m_wj.group(0),
+                        "message": f"Internal workshop/canary shorthand '{m_wj.group(0)}' leaked into deliverable prose.",
+                    }
+                )
+            if eff_profile == "manuscript_zh" and section_kind == "body":
+                for m_sv in _BACKTICK_SNAKE_VAR_RE.finditer(raw_line):
+                    issues.append(
+                        {
+                            "severity": "FAIL",
+                            "rule": "workshop_jargon_leak",
+                            "file": file_rel,
+                            "line": idx,
+                            "snippet": m_sv.group(0),
+                            "message": f"Raw code variable '{m_sv.group(0)}' leaked into formal academic prose; translate into standardized domain terminology.",
+                        }
+                    )
+
+        line = sanitize_inline_markdown(raw_line)
+        if eff_profile == "manuscript_en_tex":
+            # Strip LaTeX command names like \textbf{...} -> {...} so command tokens don't interfere with prose checks
+            line_for_inv = re.sub(r"\\[A-Za-z@]+", " ", line)
+        else:
+            line_for_inv = line
+
+        issues.extend(check_universal_invariants(line_for_inv, idx, file_rel))
+
+        if eff_profile in {"manuscript_zh", "si_zh", "showcase_zh"}:
             for pat, msg in _REDUP_ZH_PATTERNS:
                 for m in pat.finditer(line):
                     issues.append(
@@ -271,22 +1258,180 @@ def audit_prose_file(
                         }
                     )
 
-            masked = mask_protected(line, protected_terms)
-            for bad, replacement in banned_calques.items():
-                if bad and bad in masked:
+        if not enforce_pack:
+            continue
+
+        # Pack / Project level checks
+        if eff_profile in {"manuscript_zh", "si_zh", "showcase_zh"}:
+            for m_fc in _ZH_FOUR_DIGIT_COMMA_RE.finditer(line):
+                issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "chinese_four_digit_thousands_comma",
+                        "file": file_rel,
+                        "line": idx,
+                        "snippet": m_fc.group(0),
+                        "message": f"Four-digit quantity '{m_fc.group(0)}' uses an English thousands comma in Chinese prose (per GB/T 15835, omit comma on 4-digit numbers).",
+                    }
+                )
+
+            for bad, replacement in automaton.scan_banned(line):
+                issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "banned_domain_calque",
+                        "file": file_rel,
+                        "line": idx,
+                        "snippet": bad,
+                        "message": f"Disallowed calque/buzzword '{bad}'; prefer '{replacement}'.",
+                    }
+                )
+
+            for m_oc in _OVERCLAIM_RE.finditer(line):
+                issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "pseudo_certainty_overclaim",
+                        "file": file_rel,
+                        "line": idx,
+                        "snippet": m_oc.group(0),
+                        "message": f"Uncalibrated epistemic/exclusivity overclaim '{m_oc.group(0)}'; match claim strength to verified evidence and baselines.",
+                    }
+                )
+
+            for m_ph in _POST_HOC_ROUNDING_RE.finditer(line):
+                issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "post_hoc_gate_rounding",
+                        "file": file_rel,
+                        "line": idx,
+                        "snippet": m_ph.group(0),
+                        "message": "Never round up sub-threshold metrics post hoc to pass a pre-frozen quality gate.",
+                    }
+                )
+
+            for m_sp in _CROSS_CHAPTER_SPOILER_RE.finditer(line):
+                issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "cross_chapter_spoiler_leak",
+                        "file": file_rel,
+                        "line": idx,
+                        "snippet": m_sp.group(0),
+                        "message": "Earlier chapter prose prematurely spoils quantitative conclusions from a later chapter.",
+                    }
+                )
+
+            for m_sr in _SLIDE_REF_RE.finditer(line):
+                tok = (m_sr.group(1) or m_sr.group(2) or m_sr.group(0)).strip()
+                ptok = re.search(r"P\d+", tok)
+                if ptok and ptok.group(0) in _EXEMPT_QUANTILES:
+                    continue
+                issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "inline_slide_ref_leak",
+                        "file": file_rel,
+                        "line": idx,
+                        "snippet": m_sr.group(0),
+                        "message": f"Inline slide deck number '{m_sr.group(0)}' leaked into prose.",
+                    }
+                )
+
+            # Spurious subgrid / benchmark precision
+            if _COARSE_GRID_DEG_RE.search(line) and _SUBGRID_KM_RE.search(line):
+                m_km = _SUBGRID_KM_RE.search(line)
+                assert m_km is not None
+                issues.append(
+                    {
+                        "severity": "WARN",
+                        "rule": "spurious_subgrid_precision",
+                        "file": file_rel,
+                        "line": idx,
+                        "snippet": m_km.group(0),
+                        "message": f"Single-kilometer precision '{m_km.group(0)}' reported alongside a coarse degree grid; round to match grid resolution.",
+                    }
+                )
+            for m_ob in _OVERPRECISE_BENCH_RE.finditer(line):
+                issues.append(
+                    {
+                        "severity": "WARN",
+                        "rule": "spurious_subgrid_precision",
+                        "file": file_rel,
+                        "line": idx,
+                        "snippet": m_ob.group(0),
+                        "message": f"Excessive decimal precision '{m_ob.group(0)}' exceeds realistic run-to-run variance.",
+                    }
+                )
+
+        # Resume brief bold-anchor enforcement
+        if is_resume_brief and not is_table_row and not stripped.startswith("#"):
+            bold_spans = list(re.finditer(r"\*\*[^*\n]+\*\*", stripped))
+            if len(bold_spans) >= 2:
+                issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "resume_scattered_bold",
+                        "file": file_rel,
+                        "line": idx,
+                        "snippet": stripped[:50],
+                        "message": "resume_brief allows at most one leading bold anchor phrase per bullet; remove scattered inline bolding.",
+                    }
+                )
+            elif len(bold_spans) == 1:
+                prefix_before_bold = re.sub(r"^([-*+]|\d+\.)\s*", "", stripped[: bold_spans[0].start()])
+                if prefix_before_bold.strip():
                     issues.append(
                         {
                             "severity": "FAIL",
-                            "rule": "banned_domain_calque",
+                            "rule": "resume_scattered_bold",
                             "file": file_rel,
                             "line": idx,
-                            "snippet": bad,
-                            "message": f"Disallowed calque/jargon '{bad}'; prefer '{replacement}'.",
+                            "snippet": stripped[:50],
+                            "message": "In resume_brief, bolding is restricted to the leading anchor phrase at the start of the item.",
                         }
                     )
 
-        # Formal body paragraph checks (only for main Chinese manuscript body, skipping headings & index lines)
-        if profile == "manuscript_zh" and not in_appendix and not stripped.startswith(("#", ">", "[对应")):
+        # Formal Chinese manuscript body structure gates (skipping Methods, Captions, Appendix, and numeric tables)
+        if eff_profile == "manuscript_zh" and section_kind == "body" and not stripped.startswith((">", "[对应")) and not is_standalone_caption:
+            if is_table_row:
+                if not flagged_text_card_table and _is_text_card_table_row(stripped):
+                    flagged_text_card_table = True
+                    issues.append(
+                        {
+                            "severity": "FAIL",
+                            "rule": "body_text_card_table",
+                            "file": file_rel,
+                            "line": idx,
+                            "snippet": stripped[:50],
+                            "message": "Avoid prose summary 'text-card' tables in Results/Discussion; write continuous paragraphs and keep tables strictly numeric.",
+                        }
+                    )
+                continue
+
+            for m_bb in _BRACKET_BANNER_RE.finditer(stripped):
+                issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "bracketed_banner_heading",
+                        "file": file_rel,
+                        "line": idx,
+                        "snippet": m_bb.group(0),
+                        "message": f"Remove lecture-note bracket banner '{m_bb.group(0)}' from formal manuscript prose.",
+                    }
+                )
+            for m_sc in _STAGE_COLON_LABEL_RE.finditer(stripped):
+                issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "stage_direction_colon_label",
+                        "file": file_rel,
+                        "line": idx,
+                        "snippet": m_sc.group(0).strip(),
+                        "message": f"Remove theatrical colon prompt '{m_sc.group(0).strip()}'; weave transitions directly into academic clauses.",
+                    }
+                )
             if re.match(r"^([-*+]|\d+\.)\s+", stripped):
                 issues.append(
                     {
@@ -301,7 +1446,7 @@ def audit_prose_file(
             if "**" in stripped:
                 issues.append(
                     {
-                        "severity": "WARN",
+                        "severity": "FAIL",
                         "rule": "body_decorative_bold",
                         "file": file_rel,
                         "line": idx,
@@ -309,8 +1454,8 @@ def audit_prose_file(
                         "message": "Avoid inline Markdown bolding ('**') inside formal academic paragraphs.",
                     }
                 )
-            for pm in re.findall(r"[（(]([^（）()]+)[）)]", stripped):
-                if len(_CJK_RE.findall(pm)) >= max_paren:
+            for pm in re.findall(r"[（(]([^（）()]+)[）)]", line):
+                if len(_CJK_RE.findall(pm)) >= max_paren or len(pm) >= max_paren * 3:
                     long_parens += 1
                     issues.append(
                         {
@@ -319,16 +1464,25 @@ def audit_prose_file(
                             "file": file_rel,
                             "line": idx,
                             "snippet": pm[:36] + "...",
-                            "message": f"Parenthetical exceeds {max_paren} Hanzi; unpack into a clause or move detail to Methods/SI.",
+                            "message": f"Parenthetical exceeds {max_paren} Hanzi (or {max_paren * 3} chars); unpack into a clause or move detail to Methods/SI.",
                         }
                     )
-            for sent in re.split(r"[。！？!?]", stripped):
-                s = sent.strip()
-                if not s:
-                    continue
-                hz = len(_CJK_RE.findall(s))
-                if hz >= 6:
-                    sent_hanzi_counts.append(hz)
+
+        if is_table_row:
+            continue
+
+        # Sentence-level cadence, number density, and unary multiplier checks
+        sent_delim = r"[。！？!?；]" if eff_profile == "showcase_zh" else r"[。！？!?]"
+        visible_line = re.sub(r"\*\*|`", "", line)
+        for sent in re.split(sent_delim, visible_line):
+            s = sent.strip()
+            if not s:
+                continue
+            hz = len(_CJK_RE.findall(s))
+            if hz >= 6:
+                sent_hanzi_counts.append(hz)
+
+            if eff_profile in {"manuscript_zh", "showcase_zh"} and section_kind != "appendix":
                 if hz > max_hanzi or len(s) > max_vis:
                     issues.append(
                         {
@@ -341,7 +1495,44 @@ def audit_prose_file(
                         }
                     )
 
-    if profile == "manuscript_zh":
+                num_cnt = _count_metric_numbers(s)
+                if num_cnt > max_nums:
+                    issues.append(
+                        {
+                            "severity": "WARN",
+                            "rule": "excessive_number_density",
+                            "file": file_rel,
+                            "line": idx,
+                            "snippet": s[:48] + "...",
+                            "message": f"Sentence packs {num_cnt} numeric tokens (cap: {max_nums}); drop zero-rent config digits or move exhaustive breakdowns to a table.",
+                        }
+                    )
+
+                for m_nx in _UNARY_NX_RE.finditer(s):
+                    if eff_profile == "manuscript_zh":
+                        issues.append(
+                            {
+                                "severity": "WARN",
+                                "rule": "chinese_prose_unary_nx",
+                                "file": file_rel,
+                                "line": idx,
+                                "snippet": m_nx.group(0),
+                                "message": f"Prefer Chinese 'X 倍' with explicit baseline over unary '{m_nx.group(0)}' shorthand in formal Chinese academic prose.",
+                            }
+                        )
+                    elif eff_profile == "showcase_zh" and not _BASELINE_ANCHOR_RE.search(s):
+                        issues.append(
+                            {
+                                "severity": "WARN",
+                                "rule": "chinese_prose_unary_nx",
+                                "file": file_rel,
+                                "line": idx,
+                                "snippet": m_nx.group(0),
+                                "message": f"Unary multiplier '{m_nx.group(0)}' has no explicit baseline anchor ('相对/较/基线') in the same clause.",
+                            }
+                        )
+
+    if eff_profile in {"manuscript_zh", "si_zh", "showcase_zh"}:
         issues.extend(check_citations_1to1(body_lines, ref_lines, file_rel))
 
     metrics = {
@@ -354,77 +1545,1010 @@ def audit_prose_file(
     return issues, metrics
 
 
-def extract_ast_strings(node: ast.AST) -> list[tuple[int, str]]:
-    out: list[tuple[int, str]] = []
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        out.append((getattr(node, "lineno", 0), node.value))
-    elif isinstance(node, ast.JoinedStr):
-        parts = [v.value for v in node.values if isinstance(v, ast.Constant) and isinstance(v.value, str)]
-        if parts:
-            out.append((getattr(node, "lineno", 0), "".join(parts)))
+# ---------------------------------------------------------------------------
+# Two-Pass Pure-AST `plot_py` Engine ([BUG-2] Fix)
+# ---------------------------------------------------------------------------
+
+_LO_NAME_RE = re.compile(r"^(?:lo|low|lower|min|vmin|q25|p25)(?:_|$)", flags=re.IGNORECASE)
+_HI_NAME_RE = re.compile(r"^(?:hi|high|upper|max|vmax|q75|p75)(?:_|$)", flags=re.IGNORECASE)
+_PVAL_PREFIX_RE = re.compile(r"(?:^|[\s(,;=$])[pP]\$?\s*[=≤]\s*$")
+_RAW_FLOAT_SPEC_RE = re.compile(r"^\.?[3-9][fg]?$|^\d*\.[3-9][fg]$")
+_SNAKE_PLOT_LEAK_RE = re.compile(r"\b[a-z]{2,}_[a-z]{2,}(?:_[a-z0-9]+)*\b")
+
+
+def _extract_negated_symbol_name(expr: ast.AST) -> str | None:
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.USub):
+        if isinstance(expr.operand, ast.Name):
+            return expr.operand.id
+        if isinstance(expr.operand, ast.Attribute):
+            return expr.operand.attr
+    return None
+
+
+def _eval_format_spec(node: ast.AST | None, env: dict[str, list[object]]) -> str:
+    if node is None:
+        return ""
+    vals = _eval_ast_expr(node, env)
+    for v in vals:
+        if isinstance(v, str):
+            return v
+    return ""
+
+
+def _bind_target(target: ast.AST, values: list[object], env: dict[str, list[object]]) -> None:
+    if isinstance(target, ast.Name):
+        env[target.id] = values
+    elif isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self":
+        env[f"self.{target.attr}"] = values
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for idx, elt in enumerate(target.elts):
+            extracted: list[object] = []
+            for v in values:
+                if isinstance(v, (tuple, list)) and idx < len(v):
+                    extracted.append(v[idx])
+            if extracted:
+                _bind_target(elt, extracted, env)
+
+
+def _eval_ast_expr(
+    node: ast.AST,
+    env: dict[str, list[object]],
+    structural_issues: list[tuple[str, str]] | None = None,
+) -> list[object]:
+    """Safely evaluate AST expressions to candidate primitive/container values without `eval()`."""
+    if isinstance(node, ast.Constant):
+        return [node.value]
+    if isinstance(node, ast.Name):
+        return list(env.get(node.id, []))
+    if isinstance(node, ast.Attribute):
+        if isinstance(node.value, ast.Name) and node.value.id == "self":
+            return list(env.get(f"self.{node.attr}", []))
+        return []
+    if isinstance(node, ast.UnaryOp):
+        operands = _eval_ast_expr(node.operand, env, structural_issues)
+        out: list[object] = []
+        for v in operands:
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                if isinstance(node.op, ast.USub):
+                    out.append(-v)
+                elif isinstance(node.op, ast.UAdd):
+                    out.append(+v)
+        return out
+    if isinstance(node, ast.BinOp):
+        lefts = _eval_ast_expr(node.left, env, structural_issues)
+        rights = _eval_ast_expr(node.right, env, structural_issues)
+        out = []
+        for lval in lefts[:6]:
+            for rval in rights[:6]:
+                try:
+                    if isinstance(node.op, ast.Add) and isinstance(lval, (int, float, str)) and type(lval) is type(rval):
+                        out.append(lval + rval)  # type: ignore[operator]
+                    elif isinstance(node.op, ast.Sub) and isinstance(lval, (int, float)) and isinstance(rval, (int, float)):
+                        out.append(lval - rval)
+                    elif isinstance(node.op, ast.Mult) and isinstance(lval, (int, float)) and isinstance(rval, (int, float)):
+                        out.append(lval * rval)
+                    elif isinstance(node.op, ast.Div) and isinstance(lval, (int, float)) and isinstance(rval, (int, float)) and rval != 0:
+                        out.append(lval / rval)
+                    elif isinstance(node.op, ast.Mod) and isinstance(lval, str):
+                        out.append(lval % rval)
+                except Exception:
+                    continue
+        return out
+    if isinstance(node, (ast.Tuple, ast.List)):
+        if not node.elts:
+            return [() if isinstance(node, ast.Tuple) else []]
+        elem_lists = [_eval_ast_expr(e, env, structural_issues) or [None] for e in node.elts]
+        first_combo = [el[0] for el in elem_lists]
+        return [tuple(first_combo) if isinstance(node, ast.Tuple) else first_combo]
+    if isinstance(node, ast.Dict):
+        d: dict[object, object] = {}
+        for k_node, v_node in zip(node.keys, node.values):
+            if k_node is None:
+                continue
+            ks = _eval_ast_expr(k_node, env, structural_issues)
+            vs = _eval_ast_expr(v_node, env, structural_issues)
+            if ks and vs and isinstance(ks[0], (str, int)):
+                d[ks[0]] = vs[0]
+        return [d] if d else []
+    if isinstance(node, ast.Subscript):
+        containers = _eval_ast_expr(node.value, env, structural_issues)
+        keys = _eval_ast_expr(node.slice, env, structural_issues)
+        out = []
+        for c in containers:
+            for k in keys:
+                try:
+                    if isinstance(c, dict) and k in c:
+                        out.append(c[k])
+                    elif isinstance(c, (list, tuple)) and isinstance(k, int) and -len(c) <= k < len(c):
+                        out.append(c[k])
+                except Exception:
+                    continue
+        return out
+    if isinstance(node, ast.IfExp):
+        body_vals = _eval_ast_expr(node.body, env)
+        else_vals = _eval_ast_expr(node.orelse, env)
+        return [*body_vals, *else_vals]
+    if isinstance(node, ast.Call):
+        # Support `dict.get(key, default)` and `"tpl".format(...)`
+        if isinstance(node.func, ast.Attribute):
+            attr = node.func.attr
+            recv_vals = _eval_ast_expr(node.func.value, env, structural_issues)
+            if attr == "get" and node.args:
+                k_vals = _eval_ast_expr(node.args[0], env, structural_issues)
+                def_vals = _eval_ast_expr(node.args[1], env, structural_issues) if len(node.args) >= 2 else []
+                out = []
+                for c in recv_vals:
+                    if isinstance(c, dict):
+                        for k in k_vals:
+                            if k in c:
+                                out.append(c[k])
+                            elif def_vals:
+                                out.extend(def_vals)
+                return out
+            if attr == "format":
+                pos_args = [_eval_ast_expr(a, env, structural_issues) or ["〖EXPR〗"] for a in node.args]
+                kw_args = {
+                    kw.arg: (_eval_ast_expr(kw.value, env, structural_issues) or ["〖EXPR〗"])[0]
+                    for kw in node.keywords
+                    if kw.arg
+                }
+                p0 = [a[0] for a in pos_args]
+                out = []
+                for r in recv_vals:
+                    if isinstance(r, str):
+                        try:
+                            out.append(r.format(*p0, **kw_args))
+                        except Exception:
+                            out.append(r)
+                return out
+        return []
+    if isinstance(node, ast.JoinedStr):
+        segments: list[list[str]] = []
+        prev_const_text = ""
+        neg_slots: list[tuple[int, str]] = []
+        const_between_slots: dict[tuple[int, int], str] = {}
+        slot_idx = 0
+        last_neg_slot: int | None = None
+        between_acc = ""
+
+        for part in node.values:
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                prev_const_text += part.value
+                if last_neg_slot is not None:
+                    between_acc += part.value
+                segments.append([part.value])
+            elif isinstance(part, ast.FormattedValue):
+                fspec = _eval_format_spec(part.format_spec, env)
+                sub_vals = _eval_ast_expr(part.value, env, structural_issues)
+
+                # Structural check 1: unguarded raw p-value formatting `p = {pval:.4f}`
+                if structural_issues is not None and _PVAL_PREFIX_RE.search(prev_const_text):
+                    is_guarded_call = isinstance(part.value, (ast.Call, ast.IfExp))
+                    if not is_guarded_call and (not sub_vals) and (not fspec or _RAW_FLOAT_SPEC_RE.match(fspec)):
+                        structural_issues.append(
+                            (
+                                "unguarded_pvalue_format",
+                                f"{prev_const_text.strip()}{{...:{fspec}}}",
+                            )
+                        )
+
+                # Structural check 2: symbolic `{-lo} to {-hi}` descending negative range
+                neg_sym = _extract_negated_symbol_name(part.value)
+                if neg_sym is not None:
+                    if last_neg_slot is not None:
+                        const_between_slots[(last_neg_slot, slot_idx)] = between_acc
+                    neg_slots.append((slot_idx, neg_sym))
+                    last_neg_slot = slot_idx
+                    between_acc = ""
+                slot_idx += 1
+                prev_const_text = ""
+
+                rendered: list[str] = []
+                for sv in sub_vals:
+                    try:
+                        rendered.append(format(sv, fspec) if fspec else str(sv))
+                    except Exception:
+                        rendered.append(str(sv))
+                segments.append(rendered if rendered else ["〖EXPR〗"])
+
+        if structural_issues is not None and len(neg_slots) >= 2:
+            for (i1, sym1), (i2, sym2) in zip(neg_slots, neg_slots[1:]):
+                sep = const_between_slots.get((i1, i2), "").strip().lower()
+                if sep in {"to", "至", "到", "~", "～", "–", "—"} and _LO_NAME_RE.match(sym1) and _HI_NAME_RE.match(sym2):
+                    structural_issues.append(
+                        (
+                            "ascending_negative_interval",
+                            f"-{sym1} {sep} -{sym2}",
+                        )
+                    )
+
+        # Combine candidate strings (cap combinations to stay O(1))
+        acc = [""]
+        for seg_choices in segments:
+            next_acc: list[str] = []
+            for prefix in acc[:8]:
+                for choice in seg_choices[:4]:
+                    next_acc.append(prefix + choice)
+            acc = next_acc
+        return acc
+    return []
+
+
+def _collect_iterable_elements(iter_node: ast.AST, env: dict[str, list[object]]) -> list[object]:
+    if isinstance(iter_node, (ast.List, ast.Tuple)):
+        out: list[object] = []
+        for elt in iter_node.elts:
+            out.extend(_eval_ast_expr(elt, env))
+        return out
+    if isinstance(iter_node, ast.Call) and isinstance(iter_node.func, ast.Attribute):
+        recv = _eval_ast_expr(iter_node.func.value, env)
+        attr = iter_node.func.attr
+        out = []
+        for r in recv:
+            if isinstance(r, dict):
+                if attr == "items":
+                    out.extend(list(r.items()))
+                elif attr == "values":
+                    out.extend(list(r.values()))
+                elif attr == "keys":
+                    out.extend(list(r.keys()))
+        return out
+    vals = _eval_ast_expr(iter_node, env)
+    out = []
+    for v in vals:
+        if isinstance(v, (list, tuple)):
+            out.extend(v)
     return out
 
 
-def audit_plot_py(
-    path: Path,
-    file_rel: str,
-    banned_plot_labels: list[str],
-) -> tuple[list[dict[str, object]], dict[str, object]]:
-    src = path.read_text(encoding="utf-8", errors="replace")
-    tree = ast.parse(src, filename=str(path))
-    issues: list[dict[str, object]] = []
-    checked_calls = 0
+class _PlotASTAuditor:
+    def __init__(self, file_rel: str, scope: str, banned_plot_labels: list[str]) -> None:
+        self.file_rel = file_rel
+        self.enforce_pack = scope != "global"
+        self.banned_plot_labels = [b for b in banned_plot_labels if b]
+        self.issues: list[dict[str, object]] = []
+        self.checked_calls = 0
 
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
+    def walk_block(self, stmts: list[ast.stmt], env: dict[str, list[object]]) -> None:
+        for stmt in stmts:
+            if isinstance(stmt, ast.Assign):
+                # Store raw AST node marker onJoinedStr bindings as well by evaluating with env
+                vals = _eval_ast_expr(stmt.value, env)
+                struct_hits: list[tuple[str, str]] = []
+                _eval_ast_expr(stmt.value, env, struct_hits)
+                for tgt in stmt.targets:
+                    _bind_target(tgt, vals, env)
+                    if isinstance(tgt, ast.Name) and struct_hits:
+                        env[f"__struct__{tgt.id}"] = list(struct_hits)
+                self.inspect_subcalls(stmt.value, env)
+            elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+                vals = _eval_ast_expr(stmt.value, env)
+                struct_hits = []
+                _eval_ast_expr(stmt.value, env, struct_hits)
+                _bind_target(stmt.target, vals, env)
+                if isinstance(stmt.target, ast.Name) and struct_hits:
+                    env[f"__struct__{stmt.target.id}"] = list(struct_hits)
+                self.inspect_subcalls(stmt.value, env)
+            elif isinstance(stmt, ast.For):
+                self.inspect_subcalls(stmt.iter, env)
+                elems = _collect_iterable_elements(stmt.iter, env)
+                if elems:
+                    for elem in elems[:12]:
+                        iter_env = dict(env)
+                        _bind_target(stmt.target, [elem], iter_env)
+                        self.walk_block(stmt.body, iter_env)
+                else:
+                    self.walk_block(stmt.body, dict(env))
+                self.walk_block(stmt.orelse, env)
+            elif isinstance(stmt, ast.ClassDef):
+                cls_env = dict(env)
+                # Pass 1 on class methods to harvest `self.attr` bindings (e.g. inside `__init__`)
+                for item in stmt.body:
+                    if isinstance(item, ast.FunctionDef):
+                        for sub in ast.walk(item):
+                            if isinstance(sub, ast.Assign):
+                                vals = _eval_ast_expr(sub.value, cls_env)
+                                for tgt in sub.targets:
+                                    if isinstance(tgt, ast.Attribute) and isinstance(tgt.value, ast.Name) and tgt.value.id == "self":
+                                        _bind_target(tgt, vals, cls_env)
+                self.walk_block(stmt.body, cls_env)
+            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                fn_env = dict(env)
+                # Clear function parameter names so outer constants don't shadow unbound parameters
+                for arg in (*stmt.args.posonlyargs, *stmt.args.args, *stmt.args.kwonlyargs):
+                    fn_env.pop(arg.arg, None)
+                    fn_env.pop(f"__struct__{arg.arg}", None)
+                self.walk_block(stmt.body, fn_env)
+            elif isinstance(stmt, (ast.If, ast.With, ast.AsyncWith)):
+                if isinstance(stmt, ast.If):
+                    self.inspect_subcalls(stmt.test, env)
+                    b_env = dict(env)
+                    e_env = dict(env)
+                    self.walk_block(stmt.body, b_env)
+                    self.walk_block(stmt.orelse, e_env)
+                    for k in set(b_env) | set(e_env):
+                        merged: list[object] = []
+                        for v in (*b_env.get(k, []), *e_env.get(k, [])):
+                            if v not in merged:
+                                merged.append(v)
+                        if merged:
+                            env[k] = merged
+                else:
+                    self.walk_block(stmt.body, env)
+            elif isinstance(stmt, ast.Try):
+                self.walk_block(stmt.body, dict(env))
+                for h in stmt.handlers:
+                    self.walk_block(h.body, dict(env))
+                self.walk_block(stmt.finalbody, dict(env))
+            else:
+                self.inspect_subcalls(stmt, env)
+
+    def inspect_subcalls(self, node: ast.AST, env: dict[str, list[object]]) -> None:
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Call):
+                self.audit_call(sub, env)
+
+    def _audit_visible_expr(self, expr: ast.AST, lineno: int, env: dict[str, list[object]]) -> None:
+        struct_hits: list[tuple[str, str]] = []
+        vals = _eval_ast_expr(expr, env, struct_hits)
+        if isinstance(expr, ast.Name):
+            saved = env.get(f"__struct__{expr.id}", [])
+            for item in saved:
+                if isinstance(item, tuple) and len(item) == 2:
+                    struct_hits.append((str(item[0]), str(item[1])))
+
+        for rule_id, snip in struct_hits:
+            msg = (
+                f"Dynamic f-string negates bounds in descending order ('{snip}'); format '(-hi, -lo)' in ascending order."
+                if rule_id == "ascending_negative_interval"
+                else f"Dynamic p-value format '{snip}' lacks discrete resampling floor guard (e.g. 'p < 0.001')."
+            )
+            self.issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": rule_id,
+                    "file": self.file_rel,
+                    "line": lineno,
+                    "snippet": snip,
+                    "message": msg,
+                }
+            )
+
+        for val in vals:
+            if not isinstance(val, str):
+                continue
+            clean_val = val.replace("〖EXPR〗", "0")
+            for inv in check_universal_invariants(clean_val, lineno, self.file_rel):
+                if inv not in self.issues:
+                    self.issues.append(inv)
+            if self.enforce_pack:
+                for bad in self.banned_plot_labels:
+                    if bad.lower() in val.lower():
+                        self.issues.append(
+                            {
+                                "severity": "FAIL",
+                                "rule": "banned_plot_workshop_label",
+                                "file": self.file_rel,
+                                "line": lineno,
+                                "snippet": val[:60],
+                                "message": f"Internal workshop shorthand '{bad}' found in visible figure text.",
+                            }
+                        )
+                no_math = re.sub(r"\$[^$]*\$", " ", val)
+                for m_sk in _SNAKE_PLOT_LEAK_RE.finditer(no_math):
+                    self.issues.append(
+                        {
+                            "severity": "FAIL",
+                            "rule": "banned_plot_workshop_label",
+                            "file": self.file_rel,
+                            "line": lineno,
+                            "snippet": m_sk.group(0),
+                            "message": f"Raw code snake_case identifier '{m_sk.group(0)}' found in visible figure text.",
+                        }
+                    )
+
+    def audit_call(self, node: ast.Call, env: dict[str, list[object]]) -> None:
         func_name = ""
         if isinstance(node.func, ast.Attribute):
             func_name = node.func.attr
         elif isinstance(node.func, ast.Name):
             func_name = node.func.id
 
-        # Check hatched bars
+        lineno = getattr(node, "lineno", 0)
+
+        # 1. Hatched bars check
         if func_name in {"bar", "barh"}:
             for kw in node.keywords:
                 if kw.arg == "hatch" and not (isinstance(kw.value, ast.Constant) and not kw.value.value):
-                    issues.append(
+                    self.issues.append(
                         {
                             "severity": "FAIL",
                             "rule": "discouraged_bar_hatch",
-                            "file": file_rel,
-                            "line": getattr(node, "lineno", 0),
+                            "file": self.file_rel,
+                            "line": lineno,
                             "snippet": "hatch=...",
                             "message": "Avoid hatched bar patterns; use solid luminance-separated fills or paired dot/dumbbell encodings.",
                         }
                     )
 
-        if func_name in _VISIBLE_PLOT_FUNCS or func_name in {"bar", "plot", "scatter", "contourf"}:
-            checked_calls += 1
-            candidates: list[tuple[int, str]] = []
-            if func_name in _VISIBLE_PLOT_FUNCS:
-                for arg in node.args:
-                    candidates.extend(extract_ast_strings(arg))
+        # 2. `grid()` missing explicit `axis=` (unless turning grid off via `grid(False)` or `visible=False`)
+        if func_name == "grid":
+            turning_off = False
+            if node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value is False:
+                turning_off = True
             for kw in node.keywords:
-                if kw.arg in {"label", "title", "xlabel", "ylabel", "s"}:
-                    candidates.extend(extract_ast_strings(kw.value))
+                if kw.arg in {"visible", "b"} and isinstance(kw.value, ast.Constant) and kw.value.value is False:
+                    turning_off = True
+            has_axis_kw = any(kw.arg == "axis" for kw in node.keywords)
+            if not turning_off and not has_axis_kw:
+                self.issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "grid_missing_explicit_axis",
+                        "file": self.file_rel,
+                        "line": lineno,
+                        "snippet": "grid()",
+                        "message": "Specify explicit 'axis=\"y\"' or 'axis=\"x\"' (or 'grid(False)') instead of enabling default dual-axis gridlines.",
+                    }
+                )
 
-            for lineno, text in candidates:
-                issues.extend(check_universal_invariants(text, lineno, file_rel))
-                for bad in banned_plot_labels:
-                    if bad and bad.lower() in text.lower():
+        # 3. Visible text calls
+        plot_artist_calls = {"bar", "barh", "plot", "scatter", "contourf", "fill_between", "errorbar", "axhline", "axvline"}
+        if func_name in _VISIBLE_PLOT_FUNCS or func_name in plot_artist_calls:
+            self.checked_calls += 1
+            if func_name in _VISIBLE_PLOT_FUNCS:
+                # For text(x, y, s) / figtext(x, y, s), string is 3rd positional arg or keyword `s`;
+                # for annotate(text, ...), 1st arg; for set_title/set_label/..., 1st arg.
+                if func_name in {"text", "figtext"}:
+                    if len(node.args) >= 3:
+                        self._audit_visible_expr(node.args[2], lineno, env)
+                elif node.args:
+                    self._audit_visible_expr(node.args[0], lineno, env)
+            for kw in node.keywords:
+                if kw.arg in {"label", "title", "xlabel", "ylabel", "s", "text"}:
+                    self._audit_visible_expr(kw.value, lineno, env)
+
+
+def audit_plot_py(
+    path: Path,
+    file_rel: str,
+    scope: str,
+    banned_plot_labels: list[str],
+) -> tuple[list[dict[str, object]], dict[str, object]]:
+    src = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        tree = ast.parse(src, filename=str(path))
+    except SyntaxError as exc:
+        return [
+            {
+                "severity": "FAIL",
+                "rule": "python_syntax_error",
+                "file": file_rel,
+                "line": exc.lineno or 1,
+                "snippet": (exc.text or "").strip()[:60],
+                "message": f"Python syntax error prevents AST inspection: {exc.msg}",
+            }
+        ], {"file": file_rel, "checked_plot_calls": 0}
+    auditor = _PlotASTAuditor(file_rel, scope, banned_plot_labels)
+    auditor.walk_block(tree.body, {})
+
+    # Deduplicate identical (rule, line, snippet) entries
+    deduped: list[dict[str, object]] = []
+    seen: set[tuple[object, object, object]] = set()
+    for iss in auditor.issues:
+        key = (iss["rule"], iss["line"], iss["snippet"])
+        if key not in seen:
+            seen.add(key)
+            deduped.append(iss)
+    return deduped, {"file": file_rel, "checked_plot_calls": auditor.checked_calls}
+
+
+# ---------------------------------------------------------------------------
+# Pure-Stdlib OOXML `.pptx` (& Markdown Slide Script) Engine (`ppt_zh`)
+# ---------------------------------------------------------------------------
+
+_OOXML_NS = {
+    "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    "rel": "http://schemas.openxmlformats.org/package/2006/relationships",
+}
+_VECTOR_MEDIA_EXTS = frozenset({".emf", ".wmf", ".svg", ".eps", ".pdf"})
+
+
+def read_bitmap_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Read pixel `(width, height)` from PNG, JPEG, or GIF bytes using pure stdlib `struct`."""
+    if len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
+        w, h = struct.unpack(">II", data[16:24])
+        return (w, h) if (w > 0 and h > 0) else None
+
+    if len(data) >= 10 and data[:6] in {b"GIF87a", b"GIF89a"}:
+        w, h = struct.unpack("<HH", data[6:10])
+        return (w, h) if (w > 0 and h > 0) else None
+
+    if len(data) >= 4 and data[:2] == b"\xff\xd8":
+        pos = 2
+        n = len(data)
+        sof_markers = {
+            0xC0, 0xC1, 0xC2, 0xC3,
+            0xC5, 0xC6, 0xC7,
+            0xC9, 0xCA, 0xCB,
+            0xCD, 0xCE, 0xCF,
+        }
+        while pos < n - 1:
+            if data[pos] != 0xFF:
+                pos += 1
+                continue
+            while pos < n and data[pos] == 0xFF:
+                pos += 1
+            if pos >= n:
+                break
+            marker = data[pos]
+            pos += 1
+            if marker in {0xD8, 0xD9, 0x01} or 0xD0 <= marker <= 0xD7:
+                continue
+            if pos + 2 > n:
+                break
+            seg_len = struct.unpack(">H", data[pos : pos + 2])[0]
+            if seg_len < 2 or pos + seg_len > n:
+                break
+            if marker in sof_markers and seg_len >= 7:
+                h, w = struct.unpack(">HH", data[pos + 3 : pos + 7])
+                return (w, h) if (w > 0 and h > 0) else None
+            pos += seg_len
+    return None
+
+
+def _resolve_zip_rel_target(base_part: str, rel_target: str) -> str:
+    if rel_target.startswith("/"):
+        return rel_target.lstrip("/")
+    base_dir = posixpath.dirname(base_part)
+    return posixpath.normpath(posixpath.join(base_dir, rel_target))
+
+
+def _load_ooxml_rels(zf: zipfile.ZipFile, part_path: str) -> dict[str, tuple[str, str]]:
+    rels_path = posixpath.join(posixpath.dirname(part_path), "_rels", posixpath.basename(part_path) + ".rels")
+    if rels_path not in zf.namelist():
+        return {}
+    root = ET.fromstring(zf.read(rels_path))
+    out: dict[str, tuple[str, str]] = {}
+    for rel in root.findall("rel:Relationship", _OOXML_NS):
+        if rel.attrib.get("TargetMode", "").lower() == "external":
+            continue
+        rid = rel.attrib.get("Id", "")
+        rtype = rel.attrib.get("Type", "")
+        rtarget = rel.attrib.get("Target", "")
+        if rid and rtarget:
+            out[rid] = (rtype, _resolve_zip_rel_target(part_path, rtarget))
+    return out
+
+
+def _audit_ppt_text_block(
+    *,
+    text: str,
+    is_title: bool,
+    is_notes: bool,
+    slide_no: int,
+    file_rel: str,
+    scope: str,
+    automaton: CompiledTermAutomaton,
+) -> tuple[list[dict[str, object]], int]:
+    """Audit a single slide title, visible body paragraph, or speaker-notes paragraph."""
+    issues: list[dict[str, object]] = []
+    enforce_pack = scope != "global"
+    pval_count = len(_PPT_PVAL_RE.findall(text)) if not is_notes else 0
+
+    if is_title and _PPT_PVAL_RE.search(text):
+        issues.append(
+            {
+                "severity": "FAIL",
+                "rule": "slide_title_embedded_pvalue",
+                "file": file_rel,
+                "line": slide_no,
+                "snippet": text[:60],
+                "message": f"Slide {slide_no} takeaway title embeds a p-value; keep titles purely mechanistic/conclusive and place test stats in callouts or notes.",
+            }
+        )
+
+    if not is_notes:
+        for m_pct in _PPT_TWO_DEC_PCT_RE.finditer(text):
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "slide_percentage_overprecision",
+                    "file": file_rel,
+                    "line": slide_no,
+                    "snippet": m_pct.group(0),
+                    "message": f"Slide {slide_no} visible text reports >=2-decimal percentage '{m_pct.group(0)}'; round slide percentages to integer or 1 decimal place.",
+                }
+            )
+
+    issues.extend(check_universal_invariants(text, slide_no, file_rel))
+
+    if enforce_pack:
+        for m_wj in _WORKSHOP_TAG_RE.finditer(text):
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "workshop_jargon_leak",
+                    "file": file_rel,
+                    "line": slide_no,
+                    "snippet": m_wj.group(0),
+                    "message": f"Slide {slide_no} leaks internal workshop shorthand '{m_wj.group(0)}'.",
+                }
+            )
+        for bad, replacement in automaton.scan_banned(text):
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "banned_domain_calque",
+                    "file": file_rel,
+                    "line": slide_no,
+                    "snippet": bad,
+                    "message": f"Slide {slide_no} uses disallowed calque/buzzword '{bad}'; prefer '{replacement}'.",
+                }
+            )
+        for m_oc in _OVERCLAIM_RE.finditer(text):
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "pseudo_certainty_overclaim",
+                    "file": file_rel,
+                    "line": slide_no,
+                    "snippet": m_oc.group(0),
+                    "message": f"Slide {slide_no} contains uncalibrated overclaim '{m_oc.group(0)}'.",
+                }
+            )
+        for m_ct in _PPT_COURTESY_RE.finditer(text):
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "slide_stage_courtesy_cliche",
+                    "file": file_rel,
+                    "line": slide_no,
+                    "snippet": m_ct.group(0),
+                    "message": f"Slide {slide_no} contains theatrical stage courtesy cliché '{m_ct.group(0)}'.",
+                }
+            )
+        for m_va in _PPT_VENUE_APC_RE.finditer(text):
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "slide_venue_or_apc_leak",
+                    "file": file_rel,
+                    "line": slide_no,
+                    "snippet": m_va.group(0),
+                    "message": f"Slide {slide_no} leaks target submission venue or APC ('{m_va.group(0)}').",
+                }
+            )
+        for m_sr in _SLIDE_REF_RE.finditer(text):
+            tok = (m_sr.group(1) or m_sr.group(2) or m_sr.group(0)).strip()
+            ptok = re.search(r"P\d+", tok)
+            if ptok and ptok.group(0) in _EXEMPT_QUANTILES:
+                continue
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "inline_slide_ref_leak",
+                    "file": file_rel,
+                    "line": slide_no,
+                    "snippet": m_sr.group(0),
+                    "message": f"Slide {slide_no} hardcodes raw slide number '{m_sr.group(0)}' inside text/notes.",
+                }
+            )
+        for m_sp in _CROSS_CHAPTER_SPOILER_RE.finditer(text):
+            issues.append(
+                {
+                    "severity": "FAIL",
+                    "rule": "cross_chapter_spoiler_leak",
+                    "file": file_rel,
+                    "line": slide_no,
+                    "snippet": m_sp.group(0),
+                    "message": f"Slide {slide_no} prematurely spoils conclusions from a subsequent chapter.",
+                }
+            )
+
+    return issues, pval_count
+
+
+def audit_pptx_archive(
+    path: Path,
+    file_rel: str,
+    scope: str,
+    automaton: CompiledTermAutomaton,
+    check_split_fonts: bool = False,
+) -> tuple[list[dict[str, object]], dict[str, object]]:
+    issues: list[dict[str, object]] = []
+    slides_audited = 0
+
+    try:
+        zf_ctx = zipfile.ZipFile(path, "r")
+    except (zipfile.BadZipFile, OSError) as exc:
+        return [
+            {
+                "severity": "FAIL",
+                "rule": "invalid_pptx_archive",
+                "file": file_rel,
+                "line": 0,
+                "snippet": path.name,
+                "message": f"Cannot open .pptx archive: {exc}",
+            }
+        ], {"file": file_rel, "slides_audited": 0}
+
+    with zf_ctx as zf:
+        names = set(zf.namelist())
+        if "ppt/presentation.xml" not in names:
+            raise ValueError(f"Invalid .pptx archive (missing ppt/presentation.xml): {path}")
+
+        pres_rels = _load_ooxml_rels(zf, "ppt/presentation.xml")
+        pres_root = ET.fromstring(zf.read("ppt/presentation.xml"))
+        slide_parts: list[str] = []
+        for sld_id in pres_root.findall(".//p:sldIdLst/p:sldId", _OOXML_NS):
+            rid = sld_id.attrib.get(f"{{{_OOXML_NS['r']}}}id", "")
+            if rid in pres_rels:
+                slide_parts.append(pres_rels[rid][1])
+
+        if not slide_parts:
+            slide_parts = sorted(n for n in names if re.match(r"^ppt/slides/slide\d+\.xml$", n))
+
+        for slide_no, slide_part in enumerate(slide_parts, start=1):
+            if slide_part not in names:
+                continue
+            slides_audited += 1
+            slide_rels = _load_ooxml_rels(zf, slide_part)
+            sroot = ET.fromstring(zf.read(slide_part))
+            visible_pvals = 0
+
+            # 1. Shapes & visible `<a:t>` inspection
+            for sp in sroot.findall(".//p:sp", _OOXML_NS):
+                ph = sp.find("./p:nvSpPr/p:nvPr/p:ph", _OOXML_NS)
+                ph_type = ph.attrib.get("type", "") if ph is not None else ""
+                if ph_type in {"sldNum", "dt", "ftr"}:
+                    continue
+
+                cnv = sp.find("./p:nvSpPr/p:cNvPr", _OOXML_NS)
+                sp_name = cnv.attrib.get("name", "") if cnv is not None else ""
+                alt_descr = cnv.attrib.get("descr", "") if cnv is not None else ""
+                is_title = ph_type in {"title", "ctrTitle"} or sp_name.lower().startswith(("title", "标题"))
+
+                if alt_descr and scope != "global":
+                    for m_wj in _WORKSHOP_TAG_RE.finditer(alt_descr):
                         issues.append(
                             {
                                 "severity": "FAIL",
-                                "rule": "banned_plot_workshop_label",
+                                "rule": "workshop_jargon_leak",
                                 "file": file_rel,
-                                "line": lineno,
-                                "snippet": text[:60],
-                                "message": f"Internal workshop shorthand '{bad}' found in visible figure text.",
+                                "line": slide_no,
+                                "snippet": m_wj.group(0),
+                                "message": f"Slide {slide_no} shape alt-text leaks workshop shorthand '{m_wj.group(0)}'.",
                             }
                         )
 
-    return issues, {"file": file_rel, "checked_plot_calls": checked_calls}
+                for t_elem in sp.findall(".//a:t", _OOXML_NS):
+                    t_val = t_elem.text or ""
+                    if "\n" in t_val or "\r" in t_val or "`" in t_val:
+                        issues.append(
+                            {
+                                "severity": "FAIL",
+                                "rule": "slide_raw_newline_or_backtick",
+                                "file": file_rel,
+                                "line": slide_no,
+                                "snippet": repr(t_val[:40]),
+                                "message": f"Slide {slide_no} <a:t> run contains raw newline or unrendered Markdown backtick.",
+                            }
+                        )
+
+                if check_split_fonts:
+                    for r_elem in sp.findall(".//a:r", _OOXML_NS):
+                        t_elem = r_elem.find("./a:t", _OOXML_NS)
+                        t_val = (t_elem.text or "") if t_elem is not None else ""
+                        if _CJK_RE.search(t_val) and re.search(r"[A-Za-z]", t_val):
+                            rpr = r_elem.find("./a:rPr", _OOXML_NS)
+                            has_latin = rpr is not None and rpr.find("./a:latin", _OOXML_NS) is not None
+                            has_ea = rpr is not None and rpr.find("./a:ea", _OOXML_NS) is not None
+                            if not (has_latin and has_ea):
+                                issues.append(
+                                    {
+                                        "severity": "FAIL",
+                                        "rule": "slide_unsplit_cjk_latin_run",
+                                        "file": file_rel,
+                                        "line": slide_no,
+                                        "snippet": t_val[:40],
+                                        "message": f"Slide {slide_no} mixes CJK and Latin text in one <a:r> without explicit <a:latin> + <a:ea> font pairing.",
+                                    }
+                                )
+
+                for p_elem in sp.findall(".//a:p", _OOXML_NS):
+                    p_text = "".join((t.text or "") for t in p_elem.findall(".//a:t", _OOXML_NS)).strip()
+                    if not p_text:
+                        continue
+                    blk_issues, pcnt = _audit_ppt_text_block(
+                        text=p_text,
+                        is_title=is_title,
+                        is_notes=False,
+                        slide_no=slide_no,
+                        file_rel=file_rel,
+                        scope=scope,
+                        automaton=automaton,
+                    )
+                    issues.extend(blk_issues)
+                    visible_pvals += pcnt
+
+            if visible_pvals > 2:
+                issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "slide_excessive_pvalues",
+                        "file": file_rel,
+                        "line": slide_no,
+                        "snippet": f"p-values={visible_pvals}",
+                        "message": f"Slide {slide_no} displays {visible_pvals} p-values on screen (cap: 2); move secondary statistics to speaker notes or backup slides.",
+                    }
+                )
+
+            # 2. `<p:pic>` bitmap aspect-ratio inspection with `<a:srcRect>` crop calibration (> 0.2% -> FAIL)
+            for pic in sroot.findall(".//p:pic", _OOXML_NS):
+                pic_cnv = pic.find("./p:nvPicPr/p:cNvPr", _OOXML_NS)
+                pic_alt = pic_cnv.attrib.get("descr", "") if pic_cnv is not None else ""
+                if pic_alt and scope != "global":
+                    for m_wj in _WORKSHOP_TAG_RE.finditer(pic_alt):
+                        issues.append(
+                            {
+                                "severity": "FAIL",
+                                "rule": "workshop_jargon_leak",
+                                "file": file_rel,
+                                "line": slide_no,
+                                "snippet": m_wj.group(0),
+                                "message": f"Slide {slide_no} picture alt-text leaks workshop shorthand '{m_wj.group(0)}'.",
+                            }
+                        )
+
+                blip = pic.find("./p:blipFill/a:blip", _OOXML_NS)
+                ext = pic.find("./p:spPr/a:xfrm/a:ext", _OOXML_NS)
+                if blip is None or ext is None:
+                    continue
+                rid = blip.attrib.get(f"{{{_OOXML_NS['r']}}}embed", "")
+                if rid not in slide_rels:
+                    continue
+                media_part = slide_rels[rid][1]
+                media_ext = posixpath.splitext(media_part)[1].lower()
+                if media_ext in _VECTOR_MEDIA_EXTS or media_part not in names:
+                    continue
+
+                dims = read_bitmap_dimensions(zf.read(media_part))
+                if dims is None:
+                    continue
+                img_w, img_h = dims
+                cx = int(ext.attrib.get("cx", "0"))
+                cy = int(ext.attrib.get("cy", "0"))
+                if cx <= 0 or cy <= 0:
+                    continue
+
+                src_rect = pic.find("./p:blipFill/a:srcRect", _OOXML_NS)
+                l_crop = int(src_rect.attrib.get("l", "0")) if src_rect is not None else 0
+                r_crop = int(src_rect.attrib.get("r", "0")) if src_rect is not None else 0
+                t_crop = int(src_rect.attrib.get("t", "0")) if src_rect is not None else 0
+                b_crop = int(src_rect.attrib.get("b", "0")) if src_rect is not None else 0
+
+                crop_w_frac = (100000 - l_crop - r_crop) / 100000.0
+                crop_h_frac = (100000 - t_crop - b_crop) / 100000.0
+                if crop_w_frac <= 0 or crop_h_frac <= 0:
+                    continue
+
+                src_aspect = (img_w * crop_w_frac) / (img_h * crop_h_frac)
+                dst_aspect = cx / cy
+                rel_distortion = abs(dst_aspect - src_aspect) / src_aspect
+                if rel_distortion > 0.002:
+                    issues.append(
+                        {
+                            "severity": "FAIL",
+                            "rule": "slide_bitmap_aspect_ratio_distortion",
+                            "file": file_rel,
+                            "line": slide_no,
+                            "snippet": f"{posixpath.basename(media_part)} ({rel_distortion * 100:.2f}% stretch)",
+                            "message": (
+                                f"Slide {slide_no} bitmap '{posixpath.basename(media_part)}' aspect ratio is distorted by "
+                                f"{rel_distortion * 100:.2f}% (> 0.2% cap after <a:srcRect> crop calibration)."
+                            ),
+                        }
+                    )
+
+            # 3. Speaker notes (`notesSlide`) filtering out `sldNum` / `sldImg`
+            for rtype, rtarget in slide_rels.values():
+                if rtype.endswith("/notesSlide") and rtarget in names:
+                    nroot = ET.fromstring(zf.read(rtarget))
+                    for sp in nroot.findall(".//p:sp", _OOXML_NS):
+                        ph = sp.find("./p:nvSpPr/p:nvPr/p:ph", _OOXML_NS)
+                        ph_type = ph.attrib.get("type", "") if ph is not None else ""
+                        if ph_type in {"sldNum", "sldImg", "hdr", "ftr", "dt"}:
+                            continue
+                        for p_elem in sp.findall(".//a:p", _OOXML_NS):
+                            n_text = "".join((t.text or "") for t in p_elem.findall(".//a:t", _OOXML_NS)).strip()
+                            if not n_text:
+                                continue
+                            n_issues, _ = _audit_ppt_text_block(
+                                text=n_text,
+                                is_title=False,
+                                is_notes=True,
+                                slide_no=slide_no,
+                                file_rel=file_rel,
+                                scope=scope,
+                                automaton=automaton,
+                            )
+                            issues.extend(n_issues)
+
+    return issues, {"file": file_rel, "slides_audited": slides_audited}
+
+
+def audit_ppt_markdown_script(
+    path: Path,
+    file_rel: str,
+    scope: str,
+    automaton: CompiledTermAutomaton,
+) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """Audit a Markdown slide outline (`# Title` / `标题：` + body + `备注：` / `Notes:`) under `ppt_zh`."""
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    issues: list[dict[str, object]] = []
+    slide_no = 1
+    visible_pvals = 0
+
+    for idx, line in enumerate(raw.splitlines(), start=1):
+        s = line.strip()
+        if not s:
+            continue
+        if s == "---":
+            if visible_pvals > 2:
+                issues.append(
+                    {
+                        "severity": "FAIL",
+                        "rule": "slide_excessive_pvalues",
+                        "file": file_rel,
+                        "line": slide_no,
+                        "snippet": f"p-values={visible_pvals}",
+                        "message": f"Slide {slide_no} displays {visible_pvals} p-values on screen (cap: 2).",
+                    }
+                )
+            slide_no += 1
+            visible_pvals = 0
+            continue
+
+        is_title = False
+        is_notes = False
+        content = s
+        if s.startswith("#"):
+            is_title = True
+            content = s.lstrip("#").strip()
+        elif re.match(r"^(?:幻灯片标题|标题|Title)[：:]", s, re.I):
+            is_title = True
+            content = re.sub(r"^(?:幻灯片标题|标题|Title)[：:]\s*", "", s, flags=re.I)
+        elif re.match(r"^(?:演讲备注|备注|Notes?)[：:]", s, re.I):
+            is_notes = True
+            content = re.sub(r"^(?:演讲备注|备注|Notes?)[：:]\s*", "", s, flags=re.I)
+
+        blk_issues, pcnt = _audit_ppt_text_block(
+            text=content,
+            is_title=is_title,
+            is_notes=is_notes,
+            slide_no=idx,
+            file_rel=file_rel,
+            scope=scope,
+            automaton=automaton,
+        )
+        issues.extend(blk_issues)
+        visible_pvals += pcnt
+
+    if visible_pvals > 2:
+        issues.append(
+            {
+                "severity": "FAIL",
+                "rule": "slide_excessive_pvalues",
+                "file": file_rel,
+                "line": slide_no,
+                "snippet": f"p-values={visible_pvals}",
+                "message": f"Slide {slide_no} displays {visible_pvals} p-values on screen (cap: 2).",
+            }
+        )
+    return issues, {"file": file_rel, "slides_audited": slide_no}
 
 
 def collect_target_files(target: Path, profile: str) -> list[Path]:
@@ -433,7 +2557,15 @@ def collect_target_files(target: Path, profile: str) -> list[Path]:
     if not target.is_dir():
         raise FileNotFoundError(f"Audit target not found: {target}")
 
-    want_exts = {".py"} if profile == "plot_py" else ({".tex"} if profile == "manuscript_en_tex" else {".md"})
+    if profile == "plot_py":
+        want_exts = {".py"}
+    elif profile == "manuscript_en_tex":
+        want_exts = {".tex"}
+    elif profile == "ppt_zh":
+        want_exts = {".pptx", ".md"}
+    else:
+        want_exts = {".md"}
+
     collected: list[Path] = []
     for p in sorted(target.rglob("*")):
         if not p.is_file():
@@ -448,35 +2580,73 @@ def collect_target_files(target: Path, profile: str) -> list[Path]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Cross-disciplinary manuscript & figure-AST hygiene gate.")
+    parser = argparse.ArgumentParser(description="Cross-disciplinary manuscript, showcase, figure-AST & PPTX hygiene gate.")
     parser.add_argument("--profile", required=True, choices=VALID_PROFILES)
-    parser.add_argument("--target", required=True, help="Target manuscript/script file or directory")
-    parser.add_argument("--preset", default="", help="Optional domain preset YAML/JSON path")
+    parser.add_argument("--subprofile", default="", choices=("", "resume_brief"), help="Optional carrier sub-mode")
+    parser.add_argument(
+        "--scope",
+        default="auto",
+        help="Rule scope: auto | global | pack | project | <subscope>",
+    )
+    parser.add_argument("--target", required=True, help="Target manuscript/script/pptx file or directory")
+    parser.add_argument("--preset", default="", help="Domain preset name, alias, or YAML/JSON path")
     parser.add_argument("--terminology", default="", help="Optional terminology_ledger.json path")
+    parser.add_argument("--project-profile", default="", help="Optional explicit .research-collab/profile.yaml path")
+    parser.add_argument(
+        "--check-split-fonts",
+        action="store_true",
+        help="In ppt_zh mode, verify mixed CJK+Latin text runs explicitly declare both <a:latin> and <a:ea> fonts",
+    )
     parser.add_argument("--output", required=True, help="Output JSON report path (required)")
     parser.add_argument("--strict", action="store_true", help="Exit with code 1 if any FAIL issue is found")
     args = parser.parse_args()
 
-    preset_cfg = load_structured_config(Path(args.preset)) if args.preset else {}
-    term_cfg = load_structured_config(Path(args.terminology)) if args.terminology else {}
-
-    protected_terms = list(preset_cfg.get("protected_terms", [])) + list(term_cfg.get("protected_terms", []))  # type: ignore[arg-type]
-    banned_calques = dict(preset_cfg.get("banned_calques_zh", {}))  # type: ignore[arg-type]
-    banned_plot_labels = list(preset_cfg.get("banned_plot_labels_en", []))  # type: ignore[arg-type]
-    rhythm_cfg = dict(preset_cfg.get("sentence_rhythm_zh", {}))  # type: ignore[arg-type]
-
     target = Path(args.target)
-    base_dir = target if target.is_dir() else target.parent
     files = collect_target_files(target, args.profile)
+    resolved_scope, preset_name, eff_cfg = resolve_effective_config(
+        scope_arg=args.scope,
+        preset_arg=args.preset,
+        terminology_arg=args.terminology,
+        project_profile_arg=args.project_profile,
+        target=target,
+    )
 
+    automaton = CompiledTermAutomaton(
+        list(eff_cfg["protected_terms"]),  # type: ignore[arg-type]
+        dict(eff_cfg["banned_calques_zh"]),  # type: ignore[arg-type]
+    )
+    banned_plot_labels = list(eff_cfg["banned_plot_labels_en"])  # type: ignore[arg-type]
+    rhythm_cfg = dict(eff_cfg["sentence_rhythm_zh"])  # type: ignore[arg-type]
+
+    base_dir = target if target.is_dir() else target.parent
     all_issues: list[dict[str, object]] = []
     all_metrics: list[dict[str, object]] = []
+
     for fpath in files:
         rel = fpath.relative_to(base_dir).as_posix() if fpath != target else fpath.name
         if args.profile == "plot_py":
-            iss, met = audit_plot_py(fpath, rel, banned_plot_labels)
+            iss, met = audit_plot_py(fpath, rel, resolved_scope, banned_plot_labels)
+        elif args.profile == "ppt_zh":
+            if fpath.suffix.lower() == ".pptx":
+                iss, met = audit_pptx_archive(
+                    fpath,
+                    rel,
+                    resolved_scope,
+                    automaton,
+                    check_split_fonts=args.check_split_fonts,
+                )
+            else:
+                iss, met = audit_ppt_markdown_script(fpath, rel, resolved_scope, automaton)
         else:
-            iss, met = audit_prose_file(fpath, rel, args.profile, protected_terms, banned_calques, rhythm_cfg)
+            iss, met = audit_prose_file(
+                fpath,
+                rel,
+                args.profile,
+                args.subprofile,
+                resolved_scope,
+                automaton,
+                rhythm_cfg,
+            )
         all_issues.extend(iss)
         all_metrics.append(met)
 
@@ -484,7 +2654,9 @@ def main() -> int:
     warn_count = sum(1 for i in all_issues if i["severity"] == "WARN")
     report = {
         "profile": args.profile,
-        "preset": preset_cfg.get("name", "none"),
+        "subprofile": args.subprofile or None,
+        "scope": resolved_scope,
+        "preset": preset_name,
         "files_audited": len(files),
         "fail_count": fail_count,
         "warn_count": warn_count,
@@ -495,8 +2667,8 @@ def main() -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(
-        f"Audit complete ({args.profile}): files={len(files)}, FAIL={fail_count}, WARN={warn_count}. "
-        f"Report written to: {out_path}"
+        f"Audit complete ({args.profile}, scope={resolved_scope}, preset={preset_name}): "
+        f"files={len(files)}, FAIL={fail_count}, WARN={warn_count}. Report written to: {out_path}"
     )
     if args.strict and fail_count > 0:
         return 1

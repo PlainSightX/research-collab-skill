@@ -1,0 +1,80 @@
+{
+  "name": "stem-research-and-thesis",
+  "display_name": "STEM Research Manuscripts, Master's/PhD Theses & Academic Defenses",
+  "default_profiles": [
+    "manuscript_zh",
+    "manuscript_en_tex",
+    "si_zh",
+    "plot_py",
+    "ppt_zh"
+  ],
+  "evidence_paradigm": {
+    "primary_visuals": [
+      "2D continuous fields/distributions: spatial maps, cross-sections, or power spectra directly calibrated against parametric null-model envelopes (e.g. AR(1), IAAFT, or permutation baselines) in both main figures and SI",
+      "1D open thin axes: remove top/right frame spines, use detached axis spines and semantic entity coloring; allow a compact borderless legend when subplot width < 80 mm or curve endpoints overlap rather than forcing clipped inline labels",
+      "3D mechanistic schematics: high-contrast vector geometry with subtle ground-plane anchoring shadows and zero bottom text-wall summaries"
+    ],
+    "discouraged_visuals": [
+      "Bare point-estimate forest plots substituting for primary spatial or physical observable fields",
+      "Hatched bar fills, gridlines without explicit single-axis intent, or dual-meaning colormaps across adjacent panels"
+    ],
+    "statistical_reporting": "Seal spatial/sample masks, complete-record criteria, filter windows, and multiple-testing controls once in Data & Methods; after one cross-dataset verification, lead Results prose with single primary-dataset values."
+  },
+  "prose_contract": {
+    "paragraph_structure": "Continuous academic paragraphs in Introduction, Results, and Discussion (no bullet walls, no inline decorative bolding, no text-card summary tables, and no theatrical colon prompts).",
+    "certainty_tiers": "Strictly separate mathematical identities (exact closure), statistically significant associations (indicates / supports / consistent with), and dynamical hypotheses (points to / may arise from).",
+    "thesis_consolidation": "Enforce a unified Terminology Ledger, strictly forward figure numbering, zero spoilers of subsequent chapters' unpublished conclusions in earlier chapter outlooks, and zero mention of target submission journals, impact factors, or APCs in slides or speaker notes."
+  },
+  "metrology_and_rounding": {
+    "rounding_anchor": "Match spatial grid spacing and standard error SE (no single-digit km precision on coarse grids; integer percentages when N < 100 per SAMPL; report resampling discrete floors as p < 0.001).",
+    "max_numbers_per_sentence": 10,
+    "max_numbers_per_slide": 6
+  },
+  "sentence_rhythm_zh": {
+    "target_mean_hanzi": [38, 82],
+    "max_sentence_hanzi": 125,
+    "max_visible_chars": 185,
+    "max_parenthetical_chars": 24,
+    "max_numbers_per_sentence": 10
+  },
+  "protected_terms": [
+    "迭代幅值调整傅里叶变换",
+    "水汽通道",
+    "波导通道",
+    "卫星通道",
+    "方差份额",
+    "相当位温",
+    "准双周振荡",
+    "锁相",
+    "锚定",
+    "Bootstrap",
+    "Monte Carlo",
+    "Wilcoxon",
+    "BH-FDR",
+    "Rossby",
+    "Lanczos",
+    "IAAFT",
+    "EOF"
+  ],
+  "banned_calques_zh": {
+    "机理": "机制",
+    "弥合": "衔接 / 解释差异",
+    "表观张力": "表面分歧",
+    "物理脉络": "物理主线 / 过程",
+    "框平均": "区域平均",
+    "盒平均": "区域平均",
+    "口径": "定义 / 时段 / 方案",
+    "打通": "衔接 / 贯通",
+    "契合": "一致 / 吻合"
+  },
+  "banned_plot_labels_en": [
+    "Box-mean",
+    "Sub-box",
+    "Stage 1",
+    "Stage 2",
+    "zero-imput.",
+    "Core Target",
+    "temp-test",
+    "TODO"
+  ]
+}

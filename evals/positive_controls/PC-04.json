@@ -1,0 +1,9 @@
+{
+  "id": "PC-04",
+  "title": "Resampling Iteration Count Bootstrap (2000) Must Not Trigger citation_missing_in_references",
+  "guards_against_rule": "citation_missing_in_references",
+  "carrier_profile": "manuscript_zh",
+  "preset": "stem-research-and-thesis",
+  "scope": "pack",
+  "text": "区域合成差值采用块状 Bootstrap (2000) 双侧重抽样检验评估显著性，处理流程与 Wang et al. (2021) 保持一致。\n\n## 参考文献\n\n- Wang, L., K. Chen, and M. Zhao, 2021: Block resampling for autocorrelated geophysical series. J. Climate, 34, 1120-1135."
+}

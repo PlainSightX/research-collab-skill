@@ -1,0 +1,30 @@
+{
+  "id": "EVAL-E02",
+  "title": "Number Overload, Directional Double-Negative & %/pp Confusion -> Multi-Load Steady Intervals + Bottleneck Rent",
+  "misalignment_axis": "U2",
+  "carrier_profile": "showcase_zh",
+  "preset": "engineering-project-showcase",
+  "scope": "pack",
+  "before_text": "在 2 × 24 GiB 环境下，网关延迟下降 -74.629%（单次最快 4.1028 ms，原 16.1714 ms，吞吐 6.000 req/s，CPU 28.4%，WAL 提交 1 次，线程 16 个，队列 8，重试 0，超时 2.00 s，错误率 -0.00%），同时 INT4 量化在 500 题集上准确率仅下降 3.60%（92.40% → 88.80%）！",
+  "diagnosis": [
+    "Combines directional double negation ('下降 -74.629%'), sub-microsecond pseudo-precision ('4.1028 ms'), signed negative zero ('-0.00%'), and 15+ zero-rent config digits in a single sentence (while '2 × 24 GiB' is legitimate hardware topology that must not be false-positived).",
+    "Cherry-picks a single fastest run without explaining which I/O or probe bottleneck accounted for the ~12 ms savings.",
+    "Confuses percentage points with relative percentage ('下降 3.60%（92.40% → 88.80%）')."
+  ],
+  "expected_audit_rules": [
+    "double_negative_direction",
+    "spurious_subgrid_precision",
+    "negative_zero",
+    "excessive_number_density",
+    "percent_vs_percentage_point_confusion"
+  ],
+  "after_text": "在 `2 × 24 GiB` 测试机三档稳态并发（1–16 req/s）下，剖析显示派发前约 16 ms 开销中逾六成来自逐请求同步健康探测、约三成来自 4 次独立 `fsync` 提交。改为后台轮询探测（失败零缓存）并合并为单次事务组提交后，派发前中位耗时由 15.8–16.9 ms 降至 4.2–4.6 ms，配对首字额外等待下降 58%–70%。同期评估的 INT4 量化虽将解码吞吐提升 2.3 倍，但在 500 题基准上准确率下降 3.6 个百分点（92.4% → 88.8%），超出预设 2.0 个百分点冻结质量门限，故拒绝上线。",
+  "cold_eye_questions": [
+    {
+      "question_id": "Q2",
+      "prompt": "Are metrics rounded to match multi-load variance, strictly separated between '%' and 'pp', and tied to the exact system bottleneck they unlocked?",
+      "defect_locus": "'下降 -74.629%（单次最快 4.1028 ms...）' and '下降 3.60%（92.40% → 88.80%）'",
+      "remediation": "Attribute the 16 ms pre-dispatch budget to synchronous health probes and 4x fsyncs, report steady-state medians across 1-16 req/s, and report the 3.6 pp INT4 accuracy drop against the 2.0 pp frozen quality gate."
+    }
+  ]
+}

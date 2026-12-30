@@ -1,0 +1,44 @@
+{
+  "id": "EVAL-S01",
+  "title": "Workshop Jargon Leak & Dynamic Plot Title Blindness -> One-Time Method Sealing + 10s Self-Evidence",
+  "misalignment_axis": "U1",
+  "carrier_profile": "manuscript_zh",
+  "preset": "stem-research-and-thesis",
+  "scope": "pack",
+  "before_text": "在 Stage 2 分析中，经无缺测完整年与未经带通滤波的原始序列处理后，Sub-box 框平均潜热通量（排除陆地掩膜且 $p = 0.0005$）冬季跃升。进一步追问：为什么 `flux_waviness` 会变化？",
+  "diagnosis": [
+    "Body prose and figure title leak internal workshop tokens ('Stage 2', 'Sub-box', 'Box-mean', '`flux_waviness`') and theatrical stage-direction colon label ('进一步追问：').",
+    "Results paragraph repeats defensive Methods badges instead of sealing masks and resampling once in Data & Methods.",
+    "Plot script binds an f-string to local variable 't' that dynamically formats a descending negative interval, leaves resampling floor p-value unguarded, and uses hatched bars."
+  ],
+  "expected_audit_rules": [
+    "workshop_jargon_leak",
+    "banned_domain_calque",
+    "resampling_floor_pvalue",
+    "stage_direction_colon_label"
+  ],
+  "after_text": "进入盛冬寒潮爆发期后，西边界暖流区海表潜热通量较秋季平均跃升约 65%（$p < 0.001$，Fig. 2a），高通量带严格沿海温锋暖侧呈狭长带状分布。",
+  "companion_checks": [
+    {
+      "carrier_profile": "plot_py",
+      "preset": "stem-research-and-thesis",
+      "scope": "pack",
+      "before_text": "def render_panel(ax, x, y, lo, hi, pval):\n    t = f\"Box-mean ({-lo:.1f} to {-hi:.1f} W/m2, p = {pval:.4f})\"\n    ax.set_title(t)\n    ax.bar(x, y, hatch=\"//\")\n",
+      "expected_audit_rules": [
+        "banned_plot_workshop_label",
+        "ascending_negative_interval",
+        "unguarded_pvalue_format",
+        "discouraged_bar_hatch"
+      ],
+      "after_text": "def render_panel(ax, x, y, lo, hi, pval, fmt_asc_range, fmt_p):\n    t = f\"Western boundary latent heat flux ({fmt_asc_range(-hi, -lo)} W m$^{{-2}}$, {fmt_p(pval)})\"\n    ax.set_title(t)\n    ax.bar(x, y, color=\"#0F3D75\")\n"
+    }
+  ],
+  "cold_eye_questions": [
+    {
+      "question_id": "Q1",
+      "prompt": "Are masks, complete-year criteria, and filtering protocols sealed once in Methods so a domain reader can verify the primary physical contrast in 10 seconds without internal pipeline codenames?",
+      "defect_locus": "Sentence 1-2 ('Stage 2 / Sub-box / flux_waviness / 排除陆地掩膜')",
+      "remediation": "Move mask and filter specifications to Data & Methods; lead Results directly with the physical western boundary latent heat flux jump."
+    }
+  ]
+}

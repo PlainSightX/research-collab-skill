@@ -1,0 +1,27 @@
+{
+  "id": "EVAL-E03",
+  "title": "Script/Table Subject Hijack & Training/Serving Metric Conflation -> Root-Cause Mechanism as Agent Subject",
+  "misalignment_axis": "U3",
+  "carrier_profile": "showcase_zh",
+  "preset": "engineering-project-showcase",
+  "scope": "pack",
+  "before_text": "表 2 与 `pool_monitor.py` 脚本表明：高并发异常 503 被完美解决；`timeout_guard.py` 显示慢流拖死显存问题获颠覆性改善（耗时 31 s → 8 s）。",
+  "diagnosis": [
+    "Table numbers and diagnostic script filenames ('表 2', 'pool_monitor.py', 'timeout_guard.py') occupy the subject slot, hiding the actual connection-pool exhaustion and chunk-timeout blind spot.",
+    "Uses uncalibrated hype ('完美解决', '颠覆性').",
+    "Conflates an offline training forward/backward step speedup ('31 s → 8 s') into an online streaming serving latency paragraph."
+  ],
+  "expected_audit_rules": [
+    "carrier_or_script_as_subject",
+    "pseudo_certainty_overclaim"
+  ],
+  "after_text": "64 路并发流满载时耗尽共享的 64 连接 HTTP 池，导致健康探针 `PoolTimeout` 并将正常实例误判下线（表 2）；为探针预留 2 个独立连接槽位后假性 503 全部消除。针对标准分块读取超时仅约束相邻 SSE 数据块间隔的盲区，改用请求全生命周期硬截止计时器在 2.0 s 精确中断慢流并在 0.4 s 内回收后端 KV 显存（注：另一项 Flash 因果掩码将 `31 s` 缩至 `8 s` 系离线 LoRA 训练单步前反向耗时，非在线推理延迟）。",
+  "cold_eye_questions": [
+    {
+      "question_id": "Q3",
+      "prompt": "Do fault root causes and protocol mechanisms act directly as grammatical subjects, and are online serving latencies strictly separated from offline training step times?",
+      "defect_locus": "'表 2 与 pool_monitor.py 脚本表明' and mixed '耗时 31 s → 8 s'",
+      "remediation": "Make shared HTTP connection-pool starvation and SSE inter-chunk timeout blind spots the active subjects, and explicitly segregate the offline LoRA training step metric."
+    }
+  ]
+}

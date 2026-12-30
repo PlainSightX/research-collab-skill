@@ -1,0 +1,9 @@
+{
+  "id": "PC-06",
+  "title": "Analytic Exact Test P = 0.0004 Must Not Trigger resampling_floor_pvalue",
+  "guards_against_rule": "resampling_floor_pvalue",
+  "carrier_profile": "manuscript_zh",
+  "preset": "stem-research-and-thesis",
+  "scope": "pack",
+  "text": "针对稀有故障列联表采用双侧 Fisher 解析精确检验得 $P = 0.0004$，表明隔离策略显著降低了跨容器状态污染概率。"
+}

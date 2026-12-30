@@ -1,0 +1,30 @@
+{
+  "id": "EVAL-S03",
+  "title": "Figure/Statistic Subject Hijack & Lecture-Slide Bulletization -> Physical Agent Subject + Coherent Prose",
+  "misalignment_axis": "U3",
+  "carrier_profile": "manuscript_zh",
+  "preset": "stem-research-and-thesis",
+  "scope": "pack",
+  "before_text": "【核心机制发现】\n- **图 3a 与回归方差比表明**：夜间风切变统计量（1.84 对 0.52）揭示了显著差异。\n- **表 2 进一步证实**：颗粒物滞留被显著拉长，彻底确证了逆温层的唯一根源作用。",
+  "diagnosis": [
+    "Results prose degenerates into a bracketed lecture banner ('【核心机制发现】') plus bolded bullet points.",
+    "Carriers and statistics ('图 3a', '回归方差比', '表 2') hijack the grammatical subject while skipping first-order boundary-layer stability physics.",
+    "Overclaims statistical association using absolutist epistemic markers ('彻底确证', '唯一根源')."
+  ],
+  "expected_audit_rules": [
+    "bracketed_banner_heading",
+    "body_bullet_list",
+    "body_decorative_bold",
+    "carrier_or_script_as_subject",
+    "pseudo_certainty_overclaim"
+  ],
+  "after_text": "晴朗弱风夜间，地表长波辐射冷却在近地面 150 m 内建立起强静力稳定逆温层（垂直位温梯度达 1.8 K (100 m)$^{-1}$，Fig. 3a）。强层结抑制垂直湍流交换并将动量下传阻断在逆温顶之上，迫使近地面颗粒物在浅薄混合层内持续累积，次日晨间峰值浓度较强风夜升高逾一倍（表 2）。",
+  "cold_eye_questions": [
+    {
+      "question_id": "Q3",
+      "prompt": "Do physical entities act as grammatical subjects and walk through geometry -> first-order conservation/balance -> secondary spatiotemporal evolution?",
+      "defect_locus": "'图 3a 与回归方差比表明' / '表 2 进一步证实'",
+      "remediation": "Make radiative cooling and inversion stratification the active subjects, demote Fig. 3a and Table 2 to parenthetical anchors, and calibrate epistemic certainty."
+    }
+  ]
+}

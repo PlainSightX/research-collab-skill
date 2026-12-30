@@ -1,0 +1,25 @@
+{
+  "id": "EVAL-S04",
+  "title": "Static Pie-Chart Attribution Fallacy & Unverified Cross-Dataset Excuse -> Phase Trigger vs Conditional Amplifier",
+  "misalignment_axis": "U4",
+  "carrier_profile": "manuscript_zh",
+  "preset": "stem-research-and-thesis",
+  "scope": "pack",
+  "before_text": "流域洪峰水量平衡中，前期基流仅占总体积的 13%，暴雨产流占 71%，说明前期土壤湿度作用次要、洪峰完全由暴雨直接支配；卫星反演产流偏低（52%）是因缺乏次网格地形校正，给出了保守下界。",
+  "diagnosis": [
+    "Commits the static pie-chart fallacy: dismisses antecedent soil moisture as 'secondary' solely from baseflow's 13% volume share, overlooking its phase-trigger threshold role, and overclaims '完全由暴雨直接支配'.",
+    "Fabricates an unverified parameterization excuse ('缺乏次网格地形校正') and euphemizes satellite underestimation as a '保守下界' without checking product metadata and snowline masks."
+  ],
+  "expected_audit_rules": [
+    "pseudo_certainty_overclaim"
+  ],
+  "after_text": "在同一水量平衡算子下，前期基流体积虽仅占洪峰总量的约 13%，但前期土壤饱和度与洪峰起涨时刻相关达 $r = 0.66$，充当降雨转化为地表径流的阈值开关；突破田间持水量后地表产流成倍放大（占 52%–71%）。卫星反演产流份额（52%）低于雨量站结果（71%），源于卫星网格对短历时强雨峰的时空平滑及高海拔雪线掩膜截断。",
+  "cold_eye_questions": [
+    {
+      "question_id": "Q4",
+      "prompt": "Does attribution separate small-amplitude phase-timing triggers from threshold-crossing nonlinear amplifiers, and trace cross-dataset discrepancies to verified operator/mask metadata?",
+      "defect_locus": "'前期基流仅占总体积的 13%...作用次要、洪峰完全由暴雨直接支配' and unverified '缺乏次网格地形校正'",
+      "remediation": "Quantify antecedent soil saturation's correlation with flood onset timing (r = 0.66) as the threshold switch, and ground the 52% vs 71% difference in grid smoothing and snowline mask truncation."
+    }
+  ]
+}

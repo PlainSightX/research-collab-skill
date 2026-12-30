@@ -1,0 +1,65 @@
+{
+  "id": "REPLAY-01",
+  "title": "Stage 4 Blind Replay: Multi-Paragraph Unpolished Distributed Cache Summary -> Handover Bridge + 0-FAIL/0-WARN Deliverable",
+  "carrier_profile": "showcase_zh",
+  "preset": "engineering-project-showcase",
+  "scope": "pack",
+  "before_text": "在 `Stage2_canary_v2` 压测中，表 1 与 `bench_driver.py` 脚本表明：我们全球首创的无锁批量日志队列闭环赋能了状态存储网关，以抓手级架构完美解决了尾延迟抖动问题。\n\n在 4 × 24 GiB 节点上，写入尾延迟下降 -68.412%（最快单轮 3.1045 ms，原 9.8281 ms，批大小 32，工作线程 16，刷盘间隔 2.0 ms，重试 0，队列深度 64，CPU 31.2%，内存 14.8 GiB，错误率 -0.00%），实现 8.5× 颠覆性提速，同时小键命中率仅下降 2.80%（94.20% → 91.40%，四舍五入达 3% 容忍线并通过验收）！",
+  "expected_before_rules": [
+    "workshop_jargon_leak",
+    "carrier_or_script_as_subject",
+    "pseudo_certainty_overclaim",
+    "banned_domain_calque",
+    "double_negative_direction",
+    "spurious_subgrid_precision",
+    "negative_zero",
+    "excessive_number_density",
+    "chinese_prose_unary_nx",
+    "percent_vs_percentage_point_confusion",
+    "post_hoc_gate_rounding"
+  ],
+  "handover_bridge": {
+    "appendix_a_soft_spots": [
+      "在单并发（concurrency = 1）稀疏写入场景下，组提交等待窗口（0.5 ms）无法凑满批次，P50 延迟较直写基线反升 0.4 ms（退化区间）。"
+    ],
+    "appendix_b_frozen_gate_rejections": [
+      "激进自适应淘汰策略使小键命中率由 94.2% 降至 91.4%（下降 2.8 个百分点），超出事前冻结的 2.0 个百分点质量门限，拒绝合入主线。"
+    ],
+    "appendix_c_carrier_sync": [
+      "对齐 README 基准三线表、架构隔离图注与技术答辩备注中的 Amdahl 逐级边际乘数口径。"
+    ]
+  },
+  "cold_eye_audit": [
+    {
+      "question_id": "Q1",
+      "locus": "Paragraph 1 ('Stage2_canary_v2... 闭环赋能')",
+      "misalignment": "U1",
+      "rewrite": "Strip internal canary tag and buzzwords; open with standard OS page-cache + periodic fsync baseline before introducing epoch-fenced group commit."
+    },
+    {
+      "question_id": "Q2",
+      "locus": "Paragraph 2 ('下降 -68.412%... 3.1045 ms... 94.20% -> 91.40%')",
+      "misalignment": "U2",
+      "rewrite": "Eliminate directional double-negative, negative zero, and 4-decimal sub-microsecond noise; report steady-state P99 across 4-64 writers and separate '%' from 'pp'."
+    },
+    {
+      "question_id": "Q3",
+      "locus": "Paragraph 1 ('表 1 与 bench_driver.py 脚本表明')",
+      "misalignment": "U3",
+      "rewrite": "Make mutex contention and per-request synchronous fdatasync calls the grammatical subjects."
+    },
+    {
+      "question_id": "Q4",
+      "locus": "Paragraph 1-2 ('全球首创... 8.5× 颠覆性提速')",
+      "misalignment": "U4",
+      "rewrite": "Replace unverified '全球首创' with standard group-commit lineage and decompose the speedup into batching amortization (4.6x) vs. lock-free ring handoff marginal gain (1.85x)."
+    },
+    {
+      "question_id": "Q5",
+      "locus": "Paragraph 2 ('下降 2.80%... 四舍五入达 3% 容忍线')",
+      "misalignment": "U5",
+      "rewrite": "Enforce the pre-frozen 2.0 pp hit-rate budget strictly (reject the eviction variant) and disclose the single-writer +0.4 ms waiting penalty."
+    }
+  ],
+  "after_text": "标准操作系统页缓存配合固定周期刷盘（零改造强基线）可摊薄磁盘吞吐开销，但无法在断电边界上提供单请求持久化确认。逐请求互斥锁排队与独立 `fdatasync` 系统调用在 16–64 路并发写入时耗尽提交槽位，构成网关 P99 尾延迟的主导瓶颈（表 1）。\n\n基准运行于 `4 × 24 GiB` 测试节点三档稳态并发（16–64 路写入）。按 Amdahl 定律逐级拆解：相对逐请求同步刷盘公平基线（P99 为 `26.4–28.1 ms`），经典双缓冲组提交平摊磁盘 I/O 贡献 `4.60×`（降至 `5.8–6.1 ms`），无锁环形槽位交接进一步消除唤醒锁竞争，相对组提交基线的真实边际提速为 `1.85×`（降至 `3.1–3.3 ms`）。在单路稀疏写入下，0.5 ms 凑批窗口会使中位延迟增加 `0.4 ms`，故提供直通旁路开关；同期测试的自适应淘汰策略因小键命中率下降 2.8 个百分点（94.2% → 91.4%），未通过预设 2.0 个百分点冻结质量门限而未予采用。"
+}

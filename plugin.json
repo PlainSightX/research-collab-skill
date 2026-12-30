@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "research-collab",
+  "version": "0.2.0",
+  "description": "Anti-ossification co-creation skill for academic manuscripts, master's/PhD theses, defense slide decks, and hardcore engineering architecture showcases with rhetorical exemplar RAG, multi-carrier hygiene gates, and cold-eye Q1-Q5 red-team protocols.",
+  "license": "MIT",
+  "keywords": [
+    "academic-writing",
+    "thesis",
+    "engineering-showcase",
+    "benchmarking",
+    "exemplar-rag",
+    "manuscript-audit",
+    "red-team"
+  ]
+}

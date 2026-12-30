@@ -1,0 +1,90 @@
+{
+  "name": "engineering-project-showcase",
+  "display_name": "Hardcore Engineering Architecture Reviews, De-Bubbled Benchmarks, Flagship READMEs & Technical Defenses",
+  "default_profiles": [
+    "showcase_zh",
+    "resume_brief",
+    "plot_py",
+    "ppt_zh"
+  ],
+  "evidence_paradigm": {
+    "primary_visuals": [
+      "System architecture and trust-boundary diagrams marking process/container isolation boundaries, control flow vs. data flow, and core system invariants on the first screen",
+      "Zero-cost strong baseline map + Amdahl step-by-step ablation booktabs tables decomposing fair baseline -> existing amortization -> runtime/graph capture -> core novel mechanism -> hardware theoretical ceiling",
+      "Multi-load steady-state latency/throughput distributions (P50 / P95 / P99) and Pareto trade-off curves rather than single-point peak bar charts"
+    ],
+    "discouraged_visuals": [
+      "Cherry-picked single fastest-run bar charts without load variance, hatched bars, or truncated non-zero throughput axes without explicit break marks"
+    ],
+    "statistical_reporting": "Declare hardware topology, concurrency tiers, cache/batch budgets, and pre-frozen adoption gates once in Benchmark Setup; report multi-load steady-state intervals or mean +/- SD and strictly distinguish relative '%' from percentage points 'pp'."
+  },
+  "prose_contract": {
+    "paragraph_structure": "High-density structured technical narrative allowing three-line ablation tables, architecture blocks, and leading-anchor bolded items (resume_brief restricts bolding to the leading anchor phrase only).",
+    "metric_separation_redlines": [
+      "Never conflate off-the-shelf configuration tuning gains with custom kernel/protocol mechanisms",
+      "Never conflate early-drop/admission-rejected effective throughput with native engine execution latency",
+      "Never conflate offline training forward/backward step time with online serving TTFT/TPOT latency",
+      "Never conflate in-distribution holdout accuracy with out-of-distribution generalization rate"
+    ],
+    "frozen_gates_and_negative_ledger": "Never round up sub-threshold metrics to pass pre-frozen adoption gates; explicitly dedicate space to small-batch/short-sequence degradation regimes, cold-eviction double-transfer boundaries, opposite-direction pre-registered A/B controls, and true upstream PR terminal states (Merged / Open / Closed unmerged)."
+  },
+  "metrology_and_rounding": {
+    "rounding_anchor": "Match multi-run load variance; bind every reported number to the specific connection-pool, I/O, PCIe, or tail-latency bottleneck it resolves.",
+    "max_numbers_per_sentence": 10,
+    "max_numbers_per_resume_bullet": 6,
+    "max_numbers_per_slide": 6
+  },
+  "sentence_rhythm_zh": {
+    "target_mean_hanzi": [35, 78],
+    "max_sentence_hanzi": 120,
+    "max_visible_chars": 240,
+    "max_parenthetical_chars": 36,
+    "max_numbers_per_sentence": 10,
+    "max_numbers_per_resume_bullet": 6
+  },
+  "protected_terms": [
+    "通道注意力",
+    "多通道",
+    "侧信道",
+    "锁相环",
+    "尾延迟",
+    "吞吐量",
+    "消融实验",
+    "幂等性",
+    "双缓冲",
+    "组提交",
+    "可观测性",
+    "端到端",
+    "鲁棒性",
+    "锚定",
+    "P10",
+    "P25",
+    "P50",
+    "P75",
+    "P90",
+    "P95",
+    "P99",
+    "Bootstrap",
+    "Monte Carlo",
+    "McNemar",
+    "Wilcoxon"
+  ],
+  "banned_calques_zh": {
+    "闭环赋能": "端到端验证 / 完整支撑",
+    "赋能": "支持 / 提升",
+    "抓手": "机制 / 切入点",
+    "生态位": "适用场景",
+    "心智负担": "维护成本 / 复杂度",
+    "降维打击": "显著优于公平基线"
+  },
+  "banned_plot_labels_en": [
+    "Dummy-baseline",
+    "magic-threshold",
+    "Box-mean",
+    "Sub-box",
+    "Stage 1",
+    "Stage 2",
+    "temp-test",
+    "TODO"
+  ]
+}

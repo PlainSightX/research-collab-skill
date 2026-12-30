@@ -1,0 +1,9 @@
+{
+  "id": "PC-02",
+  "title": "Multi-GPU Memory Topology (8 x 80 GiB) Must Not Trigger incomplete_2d_unit",
+  "guards_against_rule": "incomplete_2d_unit",
+  "carrier_profile": "showcase_zh",
+  "preset": "engineering-project-showcase",
+  "scope": "pack",
+  "text": "基准测试运行于单台 8 × 80 GiB 显存节点与对照组 2 × 24 GiB 工作站，张量并行通信走节点内高速互联。"
+}

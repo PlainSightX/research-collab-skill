@@ -1,0 +1,61 @@
+{
+  "id": "EVAL-S05",
+  "title": "Slide Title p-Value Clutter, Stage Clichés, Venue/APC Leak & Cross-Chapter Spoiler -> Takeaway Title + Honest Sovereignty Notes",
+  "misalignment_axis": "U5",
+  "carrier_profile": "ppt_zh",
+  "preset": "stem-research-and-thesis",
+  "scope": "pack",
+  "before_text": "# 三、观测验证 -- 涡度收支闭合（$p = 0.0005, r = 0.8123$，贡献率 68.47%）\n\n备注：尊敬的各位老师好！请大家看 P09 幻灯片，结果无懈可击，为冲刺 Nature Geoscience（APC $11,690）奠定基础，且直接证明第四章增暖 2.5°C 后波导东移 6°！恳请批评指正，Thank You！",
+  "before_slide": {
+    "title": "三、观测验证 -- 涡度收支闭合（$p = 0.0005, r = 0.8123$，贡献率 68.47%）",
+    "body": [
+      "高层干动力强迫与近海潜热反馈分工（贡献率 68.47%）"
+    ],
+    "notes": "尊敬的各位老师好！请大家看 P09 幻灯片，结果无懈可击，为冲刺 Nature Geoscience（APC $11,690）奠定基础，且直接证明第四章增暖 2.5°C 后波导东移 6°！恳请批评指正，Thank You！"
+  },
+  "diagnosis": [
+    "Slide title embeds raw statistical test parentheticals ('p = 0.0005, r = 0.8123') and 2-decimal percentage ('68.47%') instead of a clear mechanism takeaway.",
+    "Speaker notes contain theatrical courtesy clichés, raw slide number reference ('P09'), absolutist hype ('无懈可击'), and target journal / APC leak ('Nature Geoscience (APC $11,690)').",
+    "Hides small-sample radiosonde power limits while prematurely spoiling Chapter 4's unpublished numerical sensitivity conclusions ('增暖 2.5°C 后波导东移 6°')."
+  ],
+  "expected_audit_rules": [
+    "slide_title_embedded_pvalue",
+    "resampling_floor_pvalue",
+    "slide_percentage_overprecision",
+    "slide_stage_courtesy_cliche",
+    "inline_slide_ref_leak",
+    "pseudo_certainty_overclaim",
+    "slide_venue_or_apc_leak",
+    "cross_chapter_spoiler_leak"
+  ],
+  "after_text": "# 三、动力机制 -- 高空波列东传触发冷锋南压，近海潜热反馈将上升运动放大四倍\n\n备注：这里看高低空强迫分工：高层干动力项振幅占约 12%，但逐日相关 $r = 0.64$（$p < 0.001$），控制锋面南压起止相位；低层潜热释放随后贡献约 68% 的总上升幅值。需注意独立海岛探空子集仅 18 次个例，中层风差方向一致但未达显著（$p = 0.29$），归入附页说明统计功效边界。至于该耦合机制在海温增暖背景下如何响应，留待下一章数值敏感性试验检验。",
+  "after_slide": {
+    "title": "三、动力机制 -- 高空波列东传触发冷锋南压，近海潜热反馈将上升运动放大四倍",
+    "body": [
+      "高层干动力定相触发（约 12%）与低层潜热正反馈放大（约 68%）"
+    ],
+    "notes": "这里看高低空强迫分工：高层干动力项振幅占约 12%，但逐日相关 $r = 0.64$（$p < 0.001$），控制锋面南压起止相位；低层潜热释放随后贡献约 68% 的总上升幅值。需注意独立海岛探空子集仅 18 次个例，中层风差方向一致但未达显著（$p = 0.29$），归入附页说明统计功效边界。至于该耦合机制在海温增暖背景下如何响应，留待下一章数值敏感性试验检验。"
+  },
+  "companion_checks": [
+    {
+      "carrier_profile": "manuscript_zh",
+      "preset": "stem-research-and-thesis",
+      "scope": "pack",
+      "before_text": "请大家看 P09 幻灯片，涡度收支闭合结果无懈可击，且直接证明第四章增暖 2.5°C 后波导东移 6°。",
+      "expected_audit_rules": [
+        "inline_slide_ref_leak",
+        "pseudo_certainty_overclaim",
+        "cross_chapter_spoiler_leak"
+      ],
+      "after_text": "高层干动力项虽仅占总振幅的约 12%，但控制冷锋南压起止相位（$r = 0.64$，$p < 0.001$）；独立海岛探空子集（18 次个例）方向一致但未达显著（$p = 0.29$）。至于该耦合机制在增暖背景下如何响应，留待下一章数值敏感性试验检验。"
+    }
+  ],
+  "cold_eye_questions": [
+    {
+      "question_id": "Q5",
+      "prompt": "Are statistical power boundaries disclosed upfront without venue/APC chatter, and do chapter transitions raise open questions without spoiling subsequent chapters?",
+      "defect_locus": "Notes: '冲刺 Nature Geoscience (APC $11,690)' and '直接证明第四章增暖 2.5°C 后波导东移 6°'",
+      "remediation": "Disclose the N = 18 radiosonde power boundary (p = 0.29), strip venue/APC references and stage clichés, and replace the Chapter 4 spoiler with an open forward question."
+    }
+  ]
+}

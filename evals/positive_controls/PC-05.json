@@ -1,0 +1,9 @@
+{
+  "id": "PC-05",
+  "title": "Ampersand Dual-Author Smith & Lee (2020) and Chinese Author-Year Citations Must Close 1:1",
+  "guards_against_rule": "citation_missing_in_references",
+  "carrier_profile": "manuscript_zh",
+  "preset": "stem-research-and-thesis",
+  "scope": "pack",
+  "text": "近地面辐射逆温消散速率与 Smith & Lee (2020) 的大涡模拟及张三和李四 (2021) 的铁塔梯度观测一致。\n\n## 参考文献\n\n- Smith, J., & Lee, A. (2020). Nocturnal inversion erosion under weak synoptic forcing. Boundary-Layer Meteorol., 175, 45-68.\n- 张三, 李四, 2021: 冬季晴夜近地面逆温层生消特征观测. 大气科学, 45, 210-224."
+}

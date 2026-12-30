@@ -1,0 +1,9 @@
+{
+  "id": "PC-01",
+  "title": "Negative Decimals in (-1, 0) Must Not Trigger negative_zero",
+  "guards_against_rule": "negative_zero",
+  "carrier_profile": "manuscript_zh",
+  "preset": "stem-research-and-thesis",
+  "scope": "pack",
+  "text": "海表温度梯度与低层风速距平呈显著负相关（$r = -0.64$，回归斜率为 $-0.05$ K (m s$^{-1}$)$^{-1}$，夜间微扰量为 $-0.008$ K）。"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "PC-07",
+  "title": "Quantiles P50/P95/P99 and P25-P75 Must Not Trigger inline_slide_ref_leak",
+  "guards_against_rule": "inline_slide_ref_leak",
+  "carrier_profile": "showcase_zh",
+  "preset": "engineering-project-showcase",
+  "scope": "pack",
+  "text": "在持续压测下，请求转发尾延迟 P50、P90、P95 与 P99 分别为 4.2 ms、6.5 ms、7.8 ms 与 11.4 ms（四分位距 P25–P75 为 3.6–5.1 ms）。"
+}

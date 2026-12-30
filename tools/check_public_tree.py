@@ -51,7 +51,10 @@ def scan_repository(root: Path, ext_file: Path, require_external: bool = False) 
         return [f"Missing external private pattern configuration at {ext_file}"]
 
     all_pats = [*BUILTIN_PATTERNS, *private_pats]
-    self_rel = Path(__file__).resolve().relative_to(root).as_posix()
+    try:
+        self_rel: str | None = Path(__file__).resolve().relative_to(root).as_posix()
+    except ValueError:
+        self_rel = None
     violations: list[str] = []
 
     for p in sorted(root.rglob("*")):

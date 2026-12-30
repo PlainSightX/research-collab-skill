@@ -1,0 +1,9 @@
+{
+  "id": "PC-03",
+  "title": "Compound Derived SI Units (2 x 5 m s^-1) Must Not Trigger incomplete_2d_unit",
+  "guards_against_rule": "incomplete_2d_unit",
+  "carrier_profile": "manuscript_zh",
+  "preset": "stem-research-and-thesis",
+  "scope": "pack",
+  "text": "近地面湍流动量通量协方差项量级约为 2 × 5 m s⁻¹（等价写作 2 × 5 m s$^{-1}$），与超声风温仪实测方差一致。"
+}

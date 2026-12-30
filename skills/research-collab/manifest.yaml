@@ -1,17 +1,25 @@
 {
   "skill": "research-collab",
-  "version": "0.1.0-alpha",
+  "version": "0.2.0",
   "routing_axes": {
     "domain": [
-      "earth-physical-fields",
-      "cs-ai-systems",
-      "general-stem"
+      "stem-research-and-thesis",
+      "engineering-project-showcase"
     ],
     "deliverable": [
       "manuscript_zh",
       "si_zh",
       "manuscript_en_tex",
-      "plot_py"
+      "showcase_zh",
+      "resume_brief",
+      "plot_py",
+      "ppt_zh"
+    ],
+    "scope": [
+      "auto",
+      "global",
+      "pack",
+      "project"
     ],
     "stage": [
       "onboarding",
@@ -23,7 +31,9 @@
   },
   "stage_policies": {
     "onboarding": {
-      "load_references": ["references/onboarding-and-tasting.md"],
+      "load_references": [
+        "references/onboarding-and-tasting.md"
+      ],
       "enforce_prose_audit": false
     },
     "explore": {
@@ -31,11 +41,15 @@
       "enforce_prose_audit": false
     },
     "verify_handover": {
-      "load_references": ["references/handover-and-redteam.md"],
+      "load_references": [
+        "references/handover-and-redteam.md"
+      ],
       "enforce_prose_audit": false
     },
     "prototype": {
-      "load_references": ["references/onboarding-and-tasting.md"],
+      "load_references": [
+        "references/onboarding-and-tasting.md"
+      ],
       "enforce_prose_audit": true
     },
     "draft_rebuttal": {
@@ -47,8 +61,12 @@
     }
   },
   "presets": {
-    "earth-physical-fields": "presets/earth-physical-fields.yaml",
-    "cs-ai-systems": "presets/cs-ai-systems.yaml",
-    "general-stem": "presets/general-stem.yaml"
+    "stem-research-and-thesis": "presets/stem-research-and-thesis.yaml",
+    "engineering-project-showcase": "presets/engineering-project-showcase.yaml"
+  },
+  "preset_aliases": {
+    "earth-physical-fields": "stem-research-and-thesis",
+    "general-stem": "stem-research-and-thesis",
+    "cs-ai-systems": "engineering-project-showcase"
   }
 }

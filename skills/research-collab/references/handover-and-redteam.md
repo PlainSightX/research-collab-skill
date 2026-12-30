@@ -1,43 +1,52 @@
-# Handover Narrative Bridge, Penetration Audit & Cold-Start Red Team
+# Handover Narrative Bridge, Dual-Speed Audit & Cold-Eye Q1–Q5 Red Team
 
-Long AI-assisted research projects fail when the agent produces polished-looking drafts whose hidden statistical fragility, subtle citation misattributions, or causal leaps remain opaque to the human author. Use these three protocols to preserve 100% human intellectual ownership.
-
----
-
-## 1. Penetration Audit on Existing Drafts ("Read-Only First, Single Clean Landing")
-
-Whenever asked to review, polish, or restructure an existing manuscript or chapter:
-
-1. **Do NOT start editing paragraphs piecemeal.** Perform a complete read-only penetration pass checking four structural axes:
-   - **Top-Level Causal Closure**: Do the Introduction questions, Results progression, and Discussion synthesis form one unbroken causal chain without orphan sub-analyses or backward figure jumps (`Fig. 1 -> Fig. N` forward flow)?
-   - **Section Weight & Method Placement**: Are data masks, filtering windows, and statistical testing protocols stated cleanly once in Data/Methods rather than repeated as defensive badges in every Results paragraph?
-   - **Citation Attribution Fidelity**: Does every cited paper actually support the exact direction, region/regime, and mechanism attributed to it in `catalog.json` / source PDFs?
-   - **Text-Cache-Figure Parity**: Do directions (e.g., northward/upward signs), sample sizes $N$, units, and rounded values match the verified computation outputs and figure labels?
-2. **Deliver a Compact Diagnosis + Decision Checklist**:
-   - Group defects by root cause and list `2–7` genuine scientific/structural trade-offs requiring the author's judgment (each with a recommended option).
-   - Once the author approves, land all edits in **one clean pass** and run `manuscript_audit.py` before returning.
+High-stakes research papers, theses, and engineering showcases degrade during final delivery when the AI acts from a **sunk-cost co-worker mindset**—burying zero-cost baselines, cherry-picking peak runs, or dumping 20-page bullet outlines that exhaust human sovereignty. Enforce the four protocols below.
 
 ---
 
-## 2. The Handover Narrative Bridge (Before Submission, Advisor Briefing, or Thesis Merge)
+## 1. Read-Only Penetration Audit & Anti-Pendulum Lock
 
-When transitioning from exploratory results/figures to formal presentation or manuscript freeze, produce (or update) a **Handover Narrative Document** containing three mandatory parts:
+Whenever asked to audit, revise, or consolidate an existing manuscript, README, or deck:
 
-1. **Coherent Plain-Spoken Full Narrative**:
-   - Continuous, jargon-free academic paragraphs (`0` bullet-wall shortcuts, `0` defensive hype) walking through the complete scientific story from motivation to final figure, with optional 1-line figure/slide index tags placed strictly under subheadings rather than inside prose sentences.
-   - Strict **Non-Spoiler Boundary** in the closing outlook: raise open questions emerging directly from the current study's observables without prematurely revealing unpublished conclusions or undefined terminology from companion/future chapters.
-2. **Honest Soft-Spots & Retired-Hypotheses Disclosure (`Appendix A`)**:
-   - Explicitly list statistical boundary cases (e.g., sub-sample power limits, domain-edge sensitivity, dataset disagreement) and hypotheses tested and **rejected** during `Explore` (with exact null-model $p$-values), so the author is never blindsided in peer review or thesis defense.
-3. **Actionable Polishing & Decision Ledger (`Appendix B`)**:
-   - Enumerate remaining figure-label micro-fixes and author decision toggles prior to final freeze.
+1. **Lock `2–3` Existing Strengths First (`Anti-Pendulum Invariant`)**: Explicitly state which verified calculations, sharp causal transitions, or visual encodings in the current draft MUST remain intact so revisions never oscillate between fragmented bullet lists and dense 300-word walls.
+2. **Full Read-Only Penetration Pass**: Check four structural axes before editing a single sentence:
+   - **Zero-Cost Strong Baseline Map**: Does the draft state upfront what a parametric null model, persistence baseline, or 1-line standard configuration achieves before introducing complex mechanisms?
+   - **One-Time Sealing & Causal Closure**: Are masks, filters, hardware concurrency, and frozen adoption gates sealed once in Methods/Setup, with strictly forward figure numbering (`Fig. 1 -> Fig. N`) and zero orphan zero-gain sub-analyses?
+   - **Citation & Upstream Provenance**: Does every cited paper or upstream commit/PR match the exact direction, regime, and terminal status attributed to it?
+   - **Text–Cache–Figure–Slide Parity**: Do signs, sample sizes $N$, units (`%` vs. `pp`), and one-step rounded values agree across all carriers?
+3. **Single Clean Landing**: Present a grouped **Diagnosis + Author Decision Checklist** (`2–7` genuine trade-offs with recommended defaults), await sign-off, then land edits cleanly and verify with `manuscript_audit.py`.
 
 ---
 
-## 3. Cold-Start Reader Blind Test & 10-Second First-Principles Red Team
+## 2. Handover Narrative Bridge (Mandatory Before Multi-Carrier Expansion)
 
-Before declaring a chapter, paper, or multi-agent breakthrough hunt complete:
+When transitioning from raw experiments/code to a thesis merge, advisor defense deck, flagship `README`, or resume/interview package, **first write a plain-spoken Handover Narrative Bridge** and obtain author sign-off *before* touching slides or secondary carriers:
 
-- **10-Second First-Principles Red Team** (mandatory whenever parallel agents hunt for "novel mechanisms"):
-  - Assign a zero-write critic to test: ① Does this mechanism produce a measurable positive gain on the primary observable? ② Does it stay within the paper's scoped subtraction boundary rather than bloating into a second paper? ③ Can a senior co-author outside the narrow sub-specialty verify it visually from basic observables within 10 seconds?
-- **Cold-Start Reader Blind Test** (inspired by `doc-coauthoring`):
-  - Spawn a fresh read-only subagent with **no conversation history**; provide *only* the manuscript text and rendered figures. Ask it to summarize the core claim, identify any undefined symbol/term or logical leap, and point out where a skeptical referee would stop believing.
+- **Main Body (Continuous Plain-Spoken Narrative)**:
+  - Coherent natural paragraphs (`0` bullet-wall shortcuts, `0` internal codenames, `0` pitch hype) walking end-to-end from the baseline gap to primary evidence and mechanism.
+  - **Strict Non-Spoiler Rule**: In multi-chapter theses or multi-part series, earlier chapter outlooks may raise open questions motivated by current observables, but MUST NOT preview unpublished quantitative conclusions or undefined terminology from later chapters.
+- **`Appendix A` — Soft Spots, Statistical Power & Degradation Regimes Ledger**:
+  - Small-sample power limits (e.g., $N = 18$ independent sub-samples with consistent sign but $p = 0.29$), cross-dataset bias mechanisms (grid smoothing, snowline/terrain masks), short-sequence/small-batch latency regressions, and cold-eviction double-transfer boundaries.
+- **`Appendix B` — Retired Dead-Ends & Frozen Quality-Gate Rejections Ledger**:
+  - Candidate mechanisms that failed null-model calibration or missed pre-frozen adoption thresholds (e.g., `1.94% < 2.0%` frozen gate—never rounded up post hoc), pre-registered A/B controls that moved in the opposite direction, and true upstream PR terminal states (`Merged` / `Open` / `Closed unmerged`).
+- **`Appendix C` — Cross-Carrier Synchronization Checklist**:
+  - Pending alignment items across main prose, figure captions, `.pptx` takeaway titles/speaker notes, and `README` / `resume_brief` bullets. Launch downstream carrier edits only after the human author signs off on `Appendix C`.
+
+---
+
+## 3. Dual-Speed Auditing & Backward Retroactive Scan
+
+- **Mid-Draft Lightweight Queue**: When a new terminology normalization or scope boundary surfaces mid-drafting, append it to `.research-collab/lessons.jsonl` without interrupting narrative flow.
+- **Closing Backward Retroactive Scan**: At chapter or showcase freeze—when S-curve fatigue typically leaves early paragraphs violating rules learned halfway through—perform one dedicated scan **from the final paragraph backward to the opening paragraph**, verifying uniform terminology, rounding precision, and baseline anchoring throughout.
+
+---
+
+## 4. Cold-Eye 5-Question Red Team (`Q1–Q5`) & Live Falsification Contract
+
+After `manuscript_audit.py` achieves `0 FAIL`, dispatch a **fresh zero-context read-only subagent** (given *only* the deliverable text and rendered figures/tables—no drafting chat history) to audit every section against `Q1–Q5`. Ban generic praise; every finding must report **`Paragraph/Slide Locus -> Misalignment Axis (U1–U5) -> Concrete Rewrite`**:
+
+- **`Q1` (Strong Baseline & 10-Second Self-Evidence)**: Stripping away internal module names, how much does the dumbest 1-line config / persistence / null-model baseline already achieve? Can a senior outsider grasp the core increment or isolation boundary from the first figure/table in 10 seconds?
+- **`Q2` (Precision Justification & Inferential Rent)**: Does every decimal place match grid spacing, `SE`, sample size $N$, or multi-run load variance? If a number is deleted, does any downstream physical inference or bottleneck judgment break? (If not, delete it.)
+- **`Q3` (Agent Subject & Secondary Consequence)**: Did `Fig. X`, `Table Y`, a test statistic, or a `.py` script hijack the sentence subject? Does the paragraph complete `observable shift -> first-order conservation/system mechanism -> secondary evolution/production impact`?
+- **`Q4` (Marginal Decomposition & Live Homologous Falsification)**: Does attribution confuse a small-share phase trigger with irrelevance, or bundle prior amortization / CUDA Graph capture into a headline weak-baseline multiplier? **Mandatory Live Search Trigger**: Whenever the text claims exclusivity (*"first" / "novel" / "fills a gap" / "outperforms existing systems" / "upstream PR submitted"*) and web/literature/GitHub search tools are available, the red-team subagent MUST immediately run counter-falsification queries against concurrent preprints and upstream `origin/main` PR/commit history.
+- **`Q5` (Upfront Soft-Spot Honesty & Zero Cross-Chapter Spoilers)**: Are underpowered sub-samples, degradation regimes, and missed frozen gates disclosed plainly without venue/APC chatter, and are chapter transitions free of spoilers for subsequent chapters?
